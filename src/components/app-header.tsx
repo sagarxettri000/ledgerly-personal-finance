@@ -20,7 +20,6 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { GlobalSearch } from "./global-search";
-import { logoutAction } from "@/server/actions/auth";
 
 const PRIMARY = [
   { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
@@ -79,7 +78,9 @@ export function AppHeader({
                 <path d="M4 16.5 12 20l8-3.5" stroke="#fff" strokeWidth="1.8" strokeLinejoin="round" opacity="0.7" />
               </svg>
             </span>
-            <span className="text-[17px] font-extrabold tracking-tight">Ledgerly</span>
+            <span className="hidden text-[17px] font-extrabold tracking-tight min-[380px]:inline">
+              Ledgerly
+            </span>
           </Link>
 
           <nav aria-label="Primary" className="hidden lg:block">
@@ -150,7 +151,7 @@ export function AppHeader({
             <details className="group relative">
               <summary
                 className="flex cursor-pointer list-none items-center gap-2 rounded-full p-1 pr-2 transition-colors hover:bg-white/10 [&::-webkit-details-marker]:hidden"
-                aria-label="Account menu"
+                aria-label={`${initials || "L"} account menu`}
               >
                 <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/20 text-[12px] font-bold ring-1 ring-white/30">
                   {initials || "L"}
@@ -170,7 +171,7 @@ export function AppHeader({
                   <Settings size={16} className="text-muted" aria-hidden="true" />
                   Settings
                 </Link>
-                <form action={logoutAction}>
+                <form action="/api/logout" method="post">
                   <button
                     type="submit"
                     className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] font-medium text-danger hover:bg-danger-soft"

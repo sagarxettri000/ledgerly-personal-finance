@@ -25,7 +25,8 @@
 - **Passwords** — scrypt, N=32768, r=8, p=1, 64-byte key, 16-byte random salt, parameters stored with
   the hash, constant-time comparison.
 - **Sessions** — 32-byte random token, only its SHA-256 hash stored; cookie holds the raw token;
-  expiry default 30 days; logout and password change revoke sessions.
+  expiry default 30 days; logout and password change revoke sessions. Sign-out uses a same-origin
+  `POST /api/logout` route that checks `Origin`, revokes the row and expires the cookie.
 - **Authorization** — every service resolves resources by `(id, userId)`. There is no "admin"
   bypass, and no endpoint accepts a user id from the client.
 - **Validation** — Zod for action payloads plus domain rules in services (positive amounts, valid
@@ -69,7 +70,8 @@ These are real gaps and are listed rather than glossed over:
 - Add a WAF or edge rate limit in front of `/login`.
 - Enable Sentry (or equivalent) with PII scrubbing, and alert on 5xx and auth failures.
 - Schedule nightly backups and rehearse a restore (see `BACKUP_AND_RECOVERY.md`).
-- Run `npm audit --omit=dev` on every release and review Dependabot alerts.
+- Run `npm audit --omit=dev` on every release and review Dependabot alerts. The current report has
+  2 Next/PostCSS advisories; fixing them requires a breaking Next 16 upgrade that has not been done.
 - Test account isolation again against the deployed origin, not just locally.
 
 ## Reporting

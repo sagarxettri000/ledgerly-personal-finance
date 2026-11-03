@@ -60,13 +60,18 @@ export function GlobalSearch({ compact = false }: { compact?: boolean }) {
         type="button"
         onClick={open}
         className="inline-flex h-10 items-center gap-2 rounded-full border border-white/25 bg-white/12 px-3.5 text-[13px] font-medium text-white/90 transition-colors hover:bg-white/20"
-        aria-label="Search transactions, accounts, categories, bills and goals"
       >
         <Search size={16} aria-hidden="true" />
+        <span className="sr-only">
+          Search transactions, accounts, categories, bills and goals
+        </span>
         {compact ? null : (
           <>
             <span className="hidden sm:inline">Search</span>
-            <kbd className="ml-2 hidden rounded-md border border-white/25 px-1.5 py-0.5 text-[10px] font-semibold sm:inline">
+            <kbd
+              aria-hidden="true"
+              className="ml-2 hidden rounded-md border border-white/25 px-1.5 py-0.5 text-[10px] font-semibold sm:inline"
+            >
               ⌘K
             </kbd>
           </>

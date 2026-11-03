@@ -224,13 +224,19 @@ export function createAccount(db: AppDatabase, input: CreateAccountInput): strin
     ensureCoreAccounts(dbx, input.userId);
 
     if (opening !== 0) {
+      // Opening equity is kept in the account's own currency so the entry
+      // balances per currency without inventing an exchange rate. Foreign
+      // balances are translated only when net worth is reported.
       const base = getBaseCurrency(dbx, input.userId);
       const openingEquity = ensureSystemLedgerAccount(dbx, input.userId, {
-        code: "SYS-OPENING",
-        name: "Opening Balances",
+        code: input.currency === base ? "SYS-OPENING" : `SYS-OPENING-${input.currency}`,
+        name:
+          input.currency === base
+            ? "Opening Balances"
+            : `Opening Balances (${input.currency})`,
         kind: "equity",
         normalBalance: "credit",
-        currency: base,
+        currency: input.currency,
       });
       const isAsset = type.classification === "asset";
 

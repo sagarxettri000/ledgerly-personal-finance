@@ -13,7 +13,6 @@ import {
   EmptyState,
   Field,
   Input,
-  Label,
   PageHeader,
   Select,
   Stat,

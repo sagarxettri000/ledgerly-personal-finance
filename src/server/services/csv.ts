@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
-import { categories, importJobs, transactions } from "@/server/db/schema";
+import { categories, importJobs } from "@/server/db/schema";
 import { MoneyError, formatMoney, minorToDecimalString, parseAmountToMinor } from "@/lib/money";
 import { isIsoDate } from "@/lib/dates";
 import { createTransaction } from "./transactions";
@@ -180,7 +180,7 @@ export function previewImport(
   db: AppDatabase,
   input: { userId: string; accountId: string; csvText: string },
 ): ImportPreview {
-  assertAccountOwned(db, input.userId, input.accountId);
+  const account = assertAccountOwned(db, input.userId, input.accountId);
   const table = parseCsv(input.csvText);
   if (table.length < 2) throw new MoneyError("This file needs a header row and at least one transaction");
 
@@ -246,7 +246,7 @@ export function previewImport(
 
     let amountMinor = 0;
     try {
-      amountMinor = parseAmountToMinor(amountText, "NPR");
+      amountMinor = parseAmountToMinor(amountText, account.currency);
     } catch (error) {
       issues.push(error instanceof Error ? error.message : "Invalid amount");
     }

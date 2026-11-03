@@ -2,7 +2,7 @@
 
 import { useActionState, useEffect, useState } from "react";
 import { Alert } from "@/components/ui";
-import { Field, Input, Label, Select, Textarea } from "@/components/ui";
+import { Field, Input, Select } from "@/components/ui";
 import { SubmitButton } from "@/components/form";
 import { idleState } from "@/server/actions/types";
 import type { ServerAction } from "@/components/form";

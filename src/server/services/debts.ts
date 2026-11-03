@@ -6,6 +6,14 @@ import { MoneyError } from "@/lib/money";
 import { addMonthsClamped, isIsoDate } from "@/lib/dates";
 import { getBaseCurrency } from "./accounts";
 
+/** Monthly interest in minor units, calculated exactly (half-up). */
+function monthlyInterestMinor(outstandingMinor: number, annualRateBps: number): number {
+  if (outstandingMinor <= 0 || annualRateBps <= 0) return 0;
+  const numerator = BigInt(outstandingMinor) * BigInt(annualRateBps);
+  const denominator = 120_000n;
+  return Number((numerator + denominator / 2n) / denominator);
+}
+
 export interface AmortizationRow {
   period: number;
   dueDate: string;
@@ -53,7 +61,7 @@ export function amortize(input: {
   const payment = input.paymentMinor > 0 ? input.paymentMinor : Math.max(computedPayment, 1);
 
   for (let period = 1; period <= maxMonths && balance > 0; period += 1) {
-    const interest = Math.round(balance * monthlyRate);
+    const interest = monthlyInterestMinor(balance, input.annualRateBps);
     if (payment <= interest) {
       return {
         schedule,
@@ -236,10 +244,9 @@ export function recordDebtPayment(
   if (!debt) throw new MoneyError("Debt not found");
   if (debt.outstandingMinor <= 0) throw new MoneyError("This debt is already paid off");
 
-  const monthlyRate = debt.interestRateBps / 10_000 / 12;
   const interestMinor = Math.min(
     input.amountMinor,
-    Math.max(0, Math.round(debt.outstandingMinor * monthlyRate)),
+    monthlyInterestMinor(debt.outstandingMinor, debt.interestRateBps),
   );
   const principalMinor = Math.min(debt.outstandingMinor, input.amountMinor - interestMinor);
 

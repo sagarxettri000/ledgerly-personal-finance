@@ -3,9 +3,11 @@
 ## Automated
 
 ```bash
-npm test          # Vitest, 18 ledger tests
-npm run typecheck # strict TypeScript across the whole app
-npm run build     # production compile
+npm test              # Vitest, 44 tests across 3 suites
+npm run test:e2e      # Playwright, 1 two-user browser journey
+npm run typecheck     # strict TypeScript across the whole app
+npm run lint          # ESLint, Next core-web-vitals + TypeScript
+npm run build         # production compile
 ```
 
 The suite runs against a **real migrated database** (in-memory SQLite). `tests/helpers.ts` applies
@@ -46,10 +48,45 @@ service is mocked, so constraints, transactions and SQL are exercised for real.
 **Integrity**
 - a 14-transaction sequence leaves the trial balance and structural checks clean
 
-### Money primitives
+### Test database
 
-Parsing, formatting, conversion rounding and overflow guards live in `src/lib/money.ts`. They are
-exercised indirectly throughout the ledger suite; dedicated unit cases are listed as a follow-up.
+Every suite uses the real migrations and reference seed in an in-memory SQLite database. Services are
+not mocked, so SQL, constraints, foreign keys and transactions are exercised for real.
+
+### Money primitives (`tests/money.test.ts`)
+
+- parsing formatted, negative and over-precise amounts; malformed input is rejected
+- exact BigInt currency conversion, half-up rounding, negative rounding and overflow guards
+- micro-rate parsing, display formatting and unsafe-integer addition guards
+
+### Planning, reports and isolation (`tests/finance.test.ts`)
+
+- foreign-currency opening balances post without a fabricated exchange rate
+- net worth translates foreign balances only when reporting
+- budgets derive spend from the ledger and refunds reduce it
+- goals track contributions/withdrawals without touching bank balances, including over-withdrawal
+- bills post a real expense, schedule the next occurrence, and reject foreign ids/income categories
+- subscriptions calculate exact monthly/yearly equivalents and reject foreign categories
+- debt payments split interest and principal exactly; unpayable projections are labelled
+- dashboard income/expense/net/transfer totals reconcile with net worth and reversals
+- a second user cannot read, void or list the first user's records
+- CSV import is atomic, detects duplicates and exports formula-safe cells
+
+### Browser end-to-end (`tests/e2e/journey.spec.ts`)
+
+`npm run test:e2e` starts a production build on port 3100 with a dedicated `data/e2e.db`. It:
+
+- registers two independent users through the real UI;
+- creates an account with an opening balance and posts an expense through the server action;
+- opens the transaction detail and asserts the journal is balanced;
+- downloads the CSV export;
+- signs out through the real POST route, signs back in and asserts persistence;
+- attempts to open User A's transaction and accounts as User B and asserts no data leaks;
+- checks 320px for horizontal overflow;
+- runs axe-core with WCAG A/AA tags and fails on serious or critical violations.
+
+Local runs use installed Chrome (`channel: "chrome"`). CI installs Playwright Chromium and sets
+`CI=1`.
 
 ## Manual browser verification
 
@@ -70,17 +107,27 @@ Performed against `npm run dev` on this machine with a real browser:
 
 Screenshots and console output from these runs are the evidence used in the delivery report.
 
+### Re-verified after the 1.0.1 correctness pass
+
+- Signed in with the seeded demo account through the browser.
+- Created an expense from the dashboard; totals, budget spend and recent activity updated.
+- Inspected the database: the transaction has a two-line balanced entry and no journal imbalance.
+- Opened Accounts; balances reconcile with the ledger and net-worth figures.
+- A 320px viewport was checked for horizontal overflow. The first pass exposed a 15px header
+  overflow; the wordmark is now hidden below 380px and the check passes with no horizontal scroll.
+
 ## Not run
 
-- **Playwright / Cypress:** no browser automation suite is installed. Manual journeys above are the
-  evidence; this is a gap, not a pass.
+- **Full browser matrix:** the Playwright journey runs in Chromium only. Firefox, Safari, iOS Safari,
+  Edge and Android Chrome were **not** tested.
 - **React Testing Library component tests:** configured as a dependency but no component suite exists.
 - **Cross-browser matrix:** verified in the bundled Chromium only. Firefox, Safari, iOS Safari, Edge
   and Android Chrome were **not** tested.
 - **Load / performance:** no k6/Artillery run. No Lighthouse or INP/CLS measurement was taken, so no
   Core Web Vitals claim is made.
-- **Accessibility audit:** semantic and keyboard considerations were implemented, but no axe/Pa11y
-  scan or screen-reader session was run. WCAG conformance is **not** claimed.
+- **Accessibility audit:** axe-core runs inside the Playwright journey against the dashboard and
+  reports no serious/critical violations. This is not a manual screen-reader session or a full-route
+  audit; WCAG conformance is **not** claimed.
 - **Backup restore drill:** documented, not executed.
 - **PostgreSQL:** not available on this machine, so the port has not been tested.
 

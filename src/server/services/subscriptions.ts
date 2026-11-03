@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
-import { categories, subscriptions } from "@/server/db/schema";
-import { MoneyError } from "@/lib/money";
+import { accounts, categories, subscriptions } from "@/server/db/schema";
+import { MoneyError, isCurrencyCode } from "@/lib/money";
 import { addDays, addMonthsClamped, addYears, isIsoDate } from "@/lib/dates";
 
 export type BillingInterval = "weekly" | "monthly" | "quarterly" | "yearly";
@@ -35,16 +35,20 @@ export function equivalents(amountMinor: number, interval: BillingInterval): {
   monthly: number;
   yearly: number;
 } {
+  // Integer division with half-up rounding; no floating point on money.
+  const amount = BigInt(amountMinor);
+  const divideHalfUp = (numerator: bigint, denominator: bigint): number =>
+    Number((numerator + denominator / 2n) / denominator);
   switch (interval) {
     case "weekly":
-      return { monthly: Math.round((amountMinor * 52) / 12), yearly: amountMinor * 52 };
+      return { monthly: divideHalfUp(amount * 52n, 12n), yearly: Number(amount * 52n) };
     case "quarterly":
-      return { monthly: Math.round(amountMinor / 3), yearly: amountMinor * 4 };
+      return { monthly: divideHalfUp(amount, 3n), yearly: Number(amount * 4n) };
     case "yearly":
-      return { monthly: Math.round(amountMinor / 12), yearly: amountMinor };
+      return { monthly: divideHalfUp(amount, 12n), yearly: amountMinor };
     case "monthly":
     default:
-      return { monthly: amountMinor, yearly: amountMinor * 12 };
+      return { monthly: amountMinor, yearly: Number(amount * 12n) };
   }
 }
 
@@ -82,6 +86,29 @@ export function createSubscription(
     throw new MoneyError("Enter an amount above zero");
   }
   if (!isIsoDate(input.nextPaymentDate)) throw new MoneyError("Choose a valid next payment date");
+  if (!["weekly", "monthly", "quarterly", "yearly"].includes(input.interval)) {
+    throw new MoneyError("Choose a valid billing interval");
+  }
+  if (!isCurrencyCode(input.currency)) throw new MoneyError("Unsupported currency");
+  if (input.categoryId) {
+    const category = db
+      .select({ id: categories.id, kind: categories.kind })
+      .from(categories)
+      .where(and(eq(categories.id, input.categoryId), eq(categories.userId, input.userId)))
+      .get();
+    if (!category) throw new MoneyError("Category not found");
+    if (category.kind !== "expense") {
+      throw new MoneyError("Subscriptions must use an expense category");
+    }
+  }
+  if (input.accountId) {
+    const account = db
+      .select({ id: accounts.id })
+      .from(accounts)
+      .where(and(eq(accounts.id, input.accountId), eq(accounts.userId, input.userId)))
+      .get();
+    if (!account) throw new MoneyError("Account not found");
+  }
 
   const id = randomUUID();
   const now = Date.now();

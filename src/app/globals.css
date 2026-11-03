@@ -10,8 +10,11 @@
   --color-ink: #171717;
   --color-canvas: #f5f6f7;
   --color-line: #e7e9ec;
-  --color-muted: #777777;
-  --color-faint: #999999;
+  /* Contrast-adjusted neutrals: the reference #777/#999 greys fall below
+     WCAG AA (4.5:1) at small sizes. These preserve the hierarchy while
+     meeting it. */
+  --color-muted: #6b6b6b;
+  --color-faint: #6f6f6f;
 
   --color-positive: #1f7a4d;
   --color-positive-soft: #e6f4ec;

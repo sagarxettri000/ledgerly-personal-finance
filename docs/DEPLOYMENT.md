@@ -2,21 +2,21 @@
 
 ## Current state (read this first)
 
-**Ledgerly is not deployed.** There is:
-
-- no GitHub repository (no credentials, and creating one is an external action that was not authorised),
-- no Vercel project (same reason),
-- no hosted PostgreSQL database (this machine has neither `psql` nor Docker).
-
-Nothing below is a report of a completed deployment. It is the verified local setup plus the exact
-path to a managed deployment.
+**Ledgerly is not deployed to Vercel.** The private GitHub repository exists at
+<https://github.com/sagarxettri000/ledgerly-personal-finance>. There is no Vercel project/deployment
+and no hosted PostgreSQL database (this machine has neither `psql` nor Docker). The app is
+SQLite-backed, so deploying it to Vercel as-is would lose data on a cold start. That deployment was
+deliberately not performed.
 
 Verified locally:
 
 - `npm run typecheck` — passes
-- `npm run build` — passes
-- `npm test` — 18/18
-- `npm run dev` — serves the app; journeys exercised in a browser
+- `npm run lint` — passes
+- `npm run build` — passes (26 routes)
+- `npm test` — 44/44
+- `npm run test:e2e` — 1/1 Chromium journey (two users, ledger, isolation, 320px, axe)
+- `npm audit --omit=dev` — 2 residual Next/PostCSS advisories; `--force` would perform a breaking
+  Next 16 upgrade and was not applied
 
 ---
 
@@ -44,7 +44,9 @@ The database file and uploads are git-ignored. Deleting `./data` resets the app.
 
 ## Moving to PostgreSQL + Vercel
 
-This is the intended production shape, and it is **not executed or verified**.
+This is the intended production shape, and it is **not executed or verified**. The repository and
+CI workflow are in place; the missing prerequisite is a managed PostgreSQL database and the data
+layer port.
 
 1. **Provision PostgreSQL** (Supabase, Neon, RDS). Record the pooled and direct connection strings.
 2. **Port the data layer** following `docs/DATABASE.md` (pg-core schema, async transactions,

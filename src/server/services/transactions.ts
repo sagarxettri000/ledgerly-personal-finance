@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, gte, lte, sql, type SQL } from "drizzle-orm";
+import { and, eq, sql, type SQL } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
 import {
   accounts,
@@ -316,21 +316,14 @@ function buildTransaction(
       }
 
       let toAmountMinor: number;
-      let fxRateMicro: number;
       if (from.currency === to.currency) {
         toAmountMinor = input.amountMinor;
-        fxRateMicro = 1_000_000;
       } else if (input.toAmountMinor) {
         assertAmount(input.toAmountMinor);
         toAmountMinor = input.toAmountMinor;
-        fxRateMicro = Math.max(
-          1,
-          Math.round((input.toAmountMinor * 1_000_000) / input.amountMinor),
-        );
       } else {
         const rate = requireRate(db, from.currency, to.currency, input.occurredOn, input.userId);
         toAmountMinor = convertMinor(input.amountMinor, rate.rateMicro, from.currency, to.currency);
-        fxRateMicro = rate.rateMicro;
       }
 
       const fromLedgerId = getAccountLedgerId(db, input.userId, from.id);

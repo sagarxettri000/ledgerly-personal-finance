@@ -59,7 +59,7 @@ export function parseAmountToMinor(input: string | number, currency: string): nu
 
   const cleaned = raw.trim().replace(/,/g, "");
   if (cleaned === "") throw new MoneyError("Amount is required");
-  if (!/^-?\d*\.?\d*$/.test(cleaned)) {
+  if (!/^-?\d*\.?\d*$/.test(cleaned) || !/\d/.test(cleaned)) {
     throw new MoneyError("Enter a valid amount using digits and a decimal point");
   }
 
@@ -152,7 +152,10 @@ export function absMinor(amount: number): number {
 
 /**
  * Convert minor units using a rate expressed in millionths.
- * Rounds half-up, away from zero. Rounding is documented in FINANCIAL_RULES.md.
+ *
+ * The whole calculation is performed with BigInt so no floating-point value
+ * ever touches an authoritative amount. The result rounds half-up, away from
+ * zero, as documented in FINANCIAL_RULES.md.
  */
 export function convertMinor(
   amountMinor: number,
@@ -167,11 +170,17 @@ export function convertMinor(
   const from = currencyMeta(fromCurrency);
   const to = currencyMeta(toCurrency);
 
-  const major = Math.abs(amountMinor) / 10 ** from.exponent;
-  if (!Number.isFinite(major)) throw new MoneyError("Conversion overflow");
-  const converted = Math.round(major * (rateMicro / 1_000_000) * 10 ** to.exponent);
-  if (!Number.isSafeInteger(converted)) throw new MoneyError("Conversion overflow");
-  return amountMinor < 0 ? -converted : converted;
+  const negative = amountMinor < 0;
+  const magnitude = BigInt(negative ? -amountMinor : amountMinor);
+  const numerator = magnitude * BigInt(rateMicro) * 10n ** BigInt(to.exponent);
+  const denominator = 10n ** BigInt(from.exponent) * 1_000_000n;
+  const rounded = (numerator + denominator / 2n) / denominator;
+
+  if (rounded > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new MoneyError("Conversion overflow");
+  }
+  const converted = Number(rounded);
+  return negative ? -converted : converted;
 }
 
 /** Rate as a human string, e.g. 1 USD = Rs 133.50 */

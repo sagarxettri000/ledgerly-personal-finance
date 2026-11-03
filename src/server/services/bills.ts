@@ -67,6 +67,9 @@ export function createBill(
     throw new MoneyError("Enter an amount above zero");
   }
   if (!isIsoDate(input.dueDate)) throw new MoneyError("Choose a valid due date");
+  if (!["none", "weekly", "monthly", "quarterly", "yearly"].includes(input.recurrence)) {
+    throw new MoneyError("Choose a valid recurrence");
+  }
 
   if (input.accountId) {
     const account = db
@@ -78,11 +81,14 @@ export function createBill(
   }
   if (input.categoryId) {
     const category = db
-      .select({ id: categories.id })
+      .select({ id: categories.id, kind: categories.kind })
       .from(categories)
       .where(and(eq(categories.id, input.categoryId), eq(categories.userId, input.userId)))
       .get();
     if (!category) throw new MoneyError("Category not found");
+    if (category.kind !== "expense") {
+      throw new MoneyError("Bills must use an expense category");
+    }
   }
 
   const id = randomUUID();
@@ -311,9 +317,38 @@ export function updateBill(
   if (!owned) throw new MoneyError("Bill not found");
   if (owned.status === "paid") throw new MoneyError("Paid bills cannot be edited");
 
+  const name = input.name.trim();
+  if (!name) throw new MoneyError("Name the bill");
+  if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0) {
+    throw new MoneyError("Enter an amount above zero");
+  }
+  if (!isIsoDate(input.dueDate)) throw new MoneyError("Choose a valid due date");
+  if (!["none", "weekly", "monthly", "quarterly", "yearly"].includes(input.recurrence)) {
+    throw new MoneyError("Choose a valid recurrence");
+  }
+  if (input.accountId) {
+    const account = db
+      .select({ id: accounts.id })
+      .from(accounts)
+      .where(and(eq(accounts.id, input.accountId), eq(accounts.userId, input.userId)))
+      .get();
+    if (!account) throw new MoneyError("Account not found");
+  }
+  if (input.categoryId) {
+    const category = db
+      .select({ id: categories.id, kind: categories.kind })
+      .from(categories)
+      .where(and(eq(categories.id, input.categoryId), eq(categories.userId, input.userId)))
+      .get();
+    if (!category) throw new MoneyError("Category not found");
+    if (category.kind !== "expense") {
+      throw new MoneyError("Bills must use an expense category");
+    }
+  }
+
   db.update(bills)
     .set({
-      name: input.name.trim(),
+      name,
       payee: input.payee?.trim() || null,
       amountMinor: input.amountMinor,
       dueDate: input.dueDate,

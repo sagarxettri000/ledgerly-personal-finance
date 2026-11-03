@@ -1,5 +1,52 @@
 # Changelog
 
+## [1.0.2] — 2026-11-03
+
+Delivery and verification hardening; Vercel deployment still not performed.
+
+### Added
+- Private GitHub repository with the full source, docs and CI workflow.
+- Playwright end-to-end suite: two-user registration, account opening balance, expense posting,
+  balanced journal, CSV download, logout/login persistence, cross-user isolation, 320px overflow
+  and an axe WCAG A/AA scan. `npm run test:e2e`.
+- Reliable same-origin `POST /api/logout` route that revokes the session, clears the cookie and
+  redirects. The previous client-form action did not navigate in real browsers.
+
+### Fixed
+- Axe serious findings: contrast-adjusted muted/faint neutrals now meet 4.5:1; search and account
+  menu accessible names include their visible text.
+
+### Verified
+- `npm run typecheck`, `npm run lint`, `npm test` (44/44), `npm run build` (26 routes), and
+  `npm run test:e2e` (1/1) pass locally.
+- `npm audit --omit=dev` reports 2 residual Next/PostCSS advisories; the breaking `--force` upgrade
+  to Next 16 was deliberately not applied.
+
+## [1.0.1] — 2026-11-03
+
+Correctness and verification pass; still not deployed.
+
+### Fixed
+- Currency conversion now uses exact BigInt arithmetic instead of floating point, preserving the
+  "integer minor units only" rule for authoritative amounts (including negative rounding).
+- Foreign-currency accounts can now be created with an opening balance. Opening equity is posted in
+  the account's own currency, so each journal entry balances per currency without inventing a rate.
+- Bills and subscriptions now reject another user's account/category ids, and bills reject income
+  categories. Bill edits validate name, amount, date, recurrence and ownership.
+- CSV imports parse amounts using the selected account's currency rather than a hardcoded NPR.
+- Debt payment interest is calculated with integer half-up arithmetic.
+- The 320px header no longer overflows horizontally; the wordmark is hidden below 380px.
+
+### Added
+- `tests/money.test.ts` and `tests/finance.test.ts`: 26 new cases covering parsing, exact conversion,
+  budgets, goals, bills, subscriptions, debts, reports, isolation, CSV import/export and formula
+  injection. Total suite: 44 tests across 3 files.
+- GitHub Actions workflow running install, typecheck, lint, tests and build.
+
+### Verified
+- `npm run typecheck`, `npm run lint`, `npm test` (44/44) and `npm run build` pass locally.
+- Browser: sign-in, dashboard, expense creation, balanced journal inspection, accounts page.
+
 ## [1.0.0] — 2026-11-03
 
 First complete build of Ledgerly. Implemented and locally verified; not deployed.

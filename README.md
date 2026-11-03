@@ -4,9 +4,11 @@ A personal finance platform built on a real double-entry ledger. Ledgerly covers
 transactions, budgets, savings goals, bills, subscriptions, debts, analytics, multi-currency
 records, receipts, CSV import/export and notifications — without requiring a bank connection.
 
-> **Status:** implemented and locally verified. It has **not** been deployed to Vercel or pushed to
-> GitHub, because this environment has no GitHub/Vercel credentials and no PostgreSQL server.
-> See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the exact state and the path to production.
+> **Status:** implemented and locally verified. The private repository is
+> [github.com/sagarxettri000/ledgerly-personal-finance](https://github.com/sagarxettri000/ledgerly-personal-finance).
+> It has **not** been deployed to Vercel: the app uses SQLite and no hosted PostgreSQL database has
+> been provisioned, so a serverless deployment would not persist data. See
+> [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the exact state and the path to production.
 
 ---
 
@@ -48,7 +50,8 @@ Create an account at `/register`, then add a cash or bank account with an openin
 | `npm run build` | Production build |
 | `npm run start` | Serve the production build |
 | `npm run typecheck` | TypeScript, strict mode, no emit |
-| `npm test` | Vitest ledger and money suites |
+| `npm test` | Vitest money, ledger and finance suites (44 tests) |
+| `npm run test:e2e` | Playwright two-user browser journey (Chrome locally, Chromium in CI) |
 | `npm run db:generate` | Generate a new SQL migration from the schema |
 | `npm run db:migrate` | Apply migrations and seed reference data |
 | `npm run db:seed` | Seed a demo user with realistic data |
@@ -128,15 +131,17 @@ No secret is required to run locally, and no credential is committed.
 
 ## Known limitations (honest list)
 
-- **No production deployment.** No GitHub repository, no Vercel project, no hosted database.
+- **No production deployment.** The private GitHub repository exists, but there is no Vercel
+  deployment or hosted database. The app is SQLite-backed and cannot persist on Vercel without a
+  PostgreSQL port.
 - **SQLite, not PostgreSQL.** The schema is written in Drizzle for SQLite. `docs/DATABASE.md`
   documents the PostgreSQL migration path; it has not been executed.
 - **No email delivery.** Verification and reset tokens are created and stored, but not emailed.
   In development the reset link is written to the server log.
 - **Notifications are pull-based.** They are generated when the app is opened; no cron worker runs.
 - **No MFA.** Session management and password change are implemented; TOTP is not.
-- **No Playwright suite.** Browser journeys were exercised manually and are documented in
-  `docs/TESTING.md`.
+- **Limited browser automation.** Playwright covers one critical two-user ledger/isolation journey,
+  responsive overflow and an axe scan. There is no full cross-browser matrix or exhaustive E2E suite.
 - **Net-worth history** converts each month's balances at the latest known rate, not at that month's
   rate. It is labelled indicative in the UI.
 - **No bank integrations.** The data model is ready for them; none are implemented.

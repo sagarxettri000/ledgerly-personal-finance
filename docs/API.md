@@ -114,6 +114,7 @@ unbalanced posting (should be unreachable from the UI).
 | `/api/export/transactions` | GET | yes | `text/csv` attachment, `Cache-Control: no-store`, formula-injection-safe cells |
 | `/api/import/template` | GET | yes | `text/csv` template |
 | `/api/receipts/[id]` | GET | yes | Private file stream; `nosniff`, sandbox CSP, `no-store`; 404 for foreign ids |
+| `/api/logout` | POST | yes | Same-origin check, revokes the current session, clears the cookie, 303 to `/login` |
 | `/api/health` | GET | no | `{ status, database, timestamp }`; 503 when the DB is unreachable |
 
 ---

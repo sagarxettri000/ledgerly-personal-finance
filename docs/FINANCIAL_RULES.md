@@ -15,9 +15,9 @@ This document defines how money behaves in Ledgerly. Every rule below is impleme
 - Exchange rates are stored as integers in millionths (`rateMicro`), so `1 USD = 139.50 NPR`
   is stored as `139_500_000`.
 
-**Rounding.** Currency conversion rounds half-up, away from zero. Rate-derived amounts are rounded
-to the target currency's minor unit. Amortisation interest rounds to the nearest minor unit each
-period.
+**Rounding.** Currency conversion is performed entirely with `BigInt` integer arithmetic and rounds
+half-up, away from zero. No floating-point value ever participates in an authoritative amount, rate
+or balance. Amortisation interest and subscription equivalents use the same integer half-up rule.
 
 ---
 
@@ -77,7 +77,9 @@ and the final split absorbs any rounding so the total is exact.
 - Each user account has exactly one ledger account (`ACC-<accountId>`), in the account's currency.
 - Classification comes from `account_types` (`asset` or `liability`).
 - Opening balances are **not** added separately to computed balances; they are posted as journal
-  entries against `SYS-OPENING`.
+  entries against opening equity. Base-currency accounts use `SYS-OPENING`; a foreign-currency
+  account uses `SYS-OPENING-<CUR>` in its own currency. That keeps each entry balanced per currency
+  without inventing an exchange rate. Translation happens only when net worth is reported.
 - An account with a non-zero balance cannot be archived, so money cannot silently disappear.
 - Account currency is immutable once transactions exist (the update path does not expose it).
 
@@ -154,7 +156,7 @@ USD: 40 debit = 40 credit ✓        NPR: 5,580 debit = 5,580 credit ✓
 
 Monthly equivalent: weekly × 52 ÷ 12; monthly × 1; quarterly ÷ 3; yearly ÷ 12.
 Yearly equivalent: weekly × 52; monthly × 12; quarterly × 4; yearly × 1.
-All values are integer minor units rounded half-up. Totals include only active subscriptions in the
+All values are integer minor units, divided with integer half-up rounding. Totals include only active subscriptions in the
 same currency, and the UI labels that.
 
 ---
@@ -162,8 +164,9 @@ same currency, and the UI labels that.
 ## 11. Debts and loans
 
 - Outstanding balance is a stored actual, not a projection.
-- Projections use standard fixed-rate amortisation: monthly rate = APR ÷ 12, interest =
-  round(balance × monthly rate), principal = payment − interest.
+- Projections use standard fixed-rate amortisation: monthly rate = APR ÷ 12, interest is
+  `round(balance × APR ÷ 12)` in integer minor units, principal = payment − interest. Recorded
+  payments use the same exact formula, so the actual outstanding balance does not drift.
 - If the payment does not exceed monthly interest, the projection reports "payment too low" instead
   of pretending the debt amortises.
 - Recording a payment splits it into interest and principal, reduces the outstanding balance, and
