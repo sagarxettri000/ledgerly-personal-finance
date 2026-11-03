@@ -1,42 +1,20 @@
-# dependencies
-/node_modules
-/.pnp
-.pnp.*
+# Freebuff Desktop finds this folder's chats through project-id; do not edit or commit it
+/project-id
+/.gitignore
+node_modules
+node_modules
 
-# next.js
-/.next/
-/out/
-next-env.d.ts
-
-# production
-/build
-
-# local data — never commit financial data or uploads
+# Local financial data and generated artifacts must never be deployed.
 /data/
 *.db
 *.db-journal
 *.db-wal
 *.db-shm
-
-# env
-.env
-.env.local
-.env.*.local
-!.env.example
-
-# testing
-/coverage
-/playwright-report
-/test-results
-
-# misc
-.DS_Store
-*.pem
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-.vercel
-*.tsbuildinfo
-
-.vercel
+/test-results/
+/playwright-report/
+/.next/
+/.vercel/
 .env*
+!.env.example
+next-env.d.ts
+*.tsbuildinfo

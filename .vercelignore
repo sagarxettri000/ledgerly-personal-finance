@@ -1,0 +1,14 @@
+# Never upload local financial state or generated test artifacts.
+/data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+/test-results/
+/playwright-report/
+/.next/
+/.vercel/
+/.git/
+/node_modules/
+.env*
+!.env.example
