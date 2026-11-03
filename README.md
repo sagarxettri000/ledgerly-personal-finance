@@ -1,0 +1,142 @@
+# Ledgerly
+
+A personal finance platform built on a real double-entry ledger. Ledgerly covers accounts,
+transactions, budgets, savings goals, bills, subscriptions, debts, analytics, multi-currency
+records, receipts, CSV import/export and notifications — without requiring a bank connection.
+
+> **Status:** implemented and locally verified. It has **not** been deployed to Vercel or pushed to
+> GitHub, because this environment has no GitHub/Vercel credentials and no PostgreSQL server.
+> See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the exact state and the path to production.
+
+---
+
+## Why it is different
+
+Most budgeting apps store a number and hope it stays correct. Ledgerly posts every financial event
+as a **balanced journal entry**:
+
+```
+Expense: Rs 500 groceries paid from cash
+  Debit   Food & Dining   500.00
+  Credit  Cash            500.00
+```
+
+Balances, budgets and reports are derived from those entries. Transfers move money without touching
+income or spending. Corrections reverse and repost instead of rewriting history. The rules are
+enforced server-side and covered by tests (`tests/ledger.test.ts`).
+
+---
+
+## Quick start
+
+Requirements: Node.js 20.9+ (tested on Node 24), npm 10+.
+
+```bash
+npm install
+cp .env.example .env          # optional; sensible defaults are built in
+npm run db:migrate            # creates ./data/ledgerly.db and seeds reference data
+npm run dev                   # http://localhost:3000
+```
+
+Create an account at `/register`, then add a cash or bank account with an opening balance.
+
+### Scripts
+
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Development server |
+| `npm run build` | Production build |
+| `npm run start` | Serve the production build |
+| `npm run typecheck` | TypeScript, strict mode, no emit |
+| `npm test` | Vitest ledger and money suites |
+| `npm run db:generate` | Generate a new SQL migration from the schema |
+| `npm run db:migrate` | Apply migrations and seed reference data |
+| `npm run db:seed` | Seed a demo user with realistic data |
+| `npm run db:reset` | **Development only:** delete the local database and uploads |
+
+---
+
+## Feature map
+
+| Area | What works |
+| --- | --- |
+| Accounts | Cash, bank, savings, wallet, card, loan, investment; opening balances; archive/restore; balances derived from the ledger |
+| Transactions | Income, expense (with splits), transfer, refund, adjustment; filters, search, pagination; void; edit via reversal |
+| Budgets | Weekly, monthly, yearly, custom; per-category limits; rollover; progress from ledger spend |
+| Savings goals | Targets, dates, contributions, withdrawals, milestones, linked account (progress kept separate from balances) |
+| Bills | One-off and recurring, due/overdue/paid states, reminders, one-click payment that posts an expense |
+| Subscriptions | Billing intervals, monthly and yearly equivalents, pause/cancel |
+| Debts & loans | Principal, APR, amortisation projection, payoff estimate, payment recording with principal/interest split |
+| Analytics | 12-month cash flow, category mix, net-worth trend, savings trend, budget performance, top merchants, debt report |
+| Multi-currency | NPR, USD, EUR, GBP, INR; dated rates; per-currency balanced entries through clearing accounts |
+| Receipts | PNG/JPEG/WebP/PDF up to 5 MB, private storage, authenticated streaming, deletion |
+| Import/export | CSV preview with duplicate detection and atomic commit; formula-injection-safe export |
+| Notifications | Bill reminders, budget thresholds, goal milestones; deduplicated |
+| Auth | Registration, login, logout, password reset, email verification tokens, session revocation, brute-force limiter |
+| PWA | Manifest and a static-asset service worker with an offline shell; no offline writes |
+
+---
+
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Database](docs/DATABASE.md)
+- [Financial rules](docs/FINANCIAL_RULES.md)
+- [API & server actions](docs/API.md)
+- [Security](docs/SECURITY.md)
+- [Testing](docs/TESTING.md)
+- [Deployment](docs/DEPLOYMENT.md)
+- [Backup & recovery](docs/BACKUP_AND_RECOVERY.md)
+- [Changelog](CHANGELOG.md)
+
+---
+
+## Project structure
+
+```
+src/
+  app/                 Next.js App Router: marketing, auth, app shell, APIs
+  components/          Design system, charts, forms, navigation
+  lib/                 Money, dates, class names
+  server/
+    auth/              Passwords, sessions, guards, rate limiting
+    db/                Drizzle schema, client, reference seed
+    services/          Ledger, transactions, budgets, goals, bills, debts, reports…
+    actions/           Typed server actions used by the UI
+tests/                 Vitest suites against a real migrated database
+drizzle/               Generated SQL migrations
+scripts/               Migration, demo seed and reset scripts
+docs/                  Architecture, rules, operations
+```
+
+---
+
+## Environment variables
+
+See `.env.example`. Only four are read, all optional in development:
+
+| Name | Default | Notes |
+| --- | --- | --- |
+| `DATABASE_PATH` | `./data/ledgerly.db` | SQLite file |
+| `UPLOAD_DIR` | `./data/uploads` | Private receipts directory |
+| `SESSION_TTL_DAYS` | `30` | Session lifetime |
+| `DEV_SHOW_AUTH_LINKS` | `1` | Surfaces auth tokens in development logs |
+
+No secret is required to run locally, and no credential is committed.
+
+---
+
+## Known limitations (honest list)
+
+- **No production deployment.** No GitHub repository, no Vercel project, no hosted database.
+- **SQLite, not PostgreSQL.** The schema is written in Drizzle for SQLite. `docs/DATABASE.md`
+  documents the PostgreSQL migration path; it has not been executed.
+- **No email delivery.** Verification and reset tokens are created and stored, but not emailed.
+  In development the reset link is written to the server log.
+- **Notifications are pull-based.** They are generated when the app is opened; no cron worker runs.
+- **No MFA.** Session management and password change are implemented; TOTP is not.
+- **No Playwright suite.** Browser journeys were exercised manually and are documented in
+  `docs/TESTING.md`.
+- **Net-worth history** converts each month's balances at the latest known rate, not at that month's
+  rate. It is labelled indicative in the UI.
+- **No bank integrations.** The data model is ready for them; none are implemented.
