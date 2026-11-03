@@ -39,12 +39,16 @@ const RECURRENCE_LABEL: Record<BillRecurrence, string> = {
 
 export default async function BillsPage() {
   const user = await requireUser();
-  const db = getDb();
+  const db = await getDb();
   const today = todayIn(user.timezone);
-  const bills = listBills(db, user.userId, today);
+  const [bills, accountRows, categoryRows] = await Promise.all([
+    listBills(db, user.userId, today),
+    listAccounts(db, user.userId),
+    listCategories(db, user.userId),
+  ]);
   const summary = billSummary(bills, today);
-  const accounts = listAccounts(db, user.userId).filter((account) => !account.archivedAt);
-  const categories = listCategories(db, user.userId).filter(
+  const accounts = accountRows.filter((account) => !account.archivedAt);
+  const categories = categoryRows.filter(
     (category) => category.kind === "expense" && !category.archivedAt,
   );
   const upcoming = bills

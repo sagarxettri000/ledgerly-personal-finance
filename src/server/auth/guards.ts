@@ -21,8 +21,8 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   const token = store.get(SESSION_COOKIE)?.value;
   if (!token) return null;
 
-  const db = getDb();
-  const row = db
+  const db = await getDb();
+  const [row] = await db
     .select({
       sessionId: sessions.id,
       userId: sessions.userId,
@@ -38,10 +38,10 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
         gt(sessions.expiresAt, Date.now()),
       ),
     )
-    .get();
+    .limit(1);
 
   if (!row || row.deletedAt) return null;
-  const context = getUserContext(db, row.userId);
+  const context = await getUserContext(db, row.userId);
   if (!context) return null;
   return { ...context, sessionId: row.sessionId };
 });

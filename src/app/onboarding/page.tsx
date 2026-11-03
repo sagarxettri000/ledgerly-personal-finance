@@ -15,9 +15,11 @@ export const metadata: Metadata = { title: "Get started" };
 
 export default async function OnboardingPage() {
   const user = await requireUser();
-  const db = getDb();
-  const types = listAccountTypes(db);
-  const accounts = countAccounts(db, user.userId);
+  const db = await getDb();
+  const [types, accounts] = await Promise.all([
+    listAccountTypes(db),
+    countAccounts(db, user.userId),
+  ]);
   const today = todayIn(user.timezone);
 
   return (

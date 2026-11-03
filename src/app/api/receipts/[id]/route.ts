@@ -13,7 +13,7 @@ export async function GET(
   if (!user) return new Response("Unauthorized", { status: 401 });
 
   const { id } = await params;
-  const attachment = getAttachment(getDb(), user.userId, id);
+  const attachment = await getAttachment(await getDb(), user.userId, id);
   if (!attachment) return new Response("Not found", { status: 404 });
 
   try {

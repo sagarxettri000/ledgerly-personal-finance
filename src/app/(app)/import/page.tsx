@@ -10,8 +10,8 @@ export const metadata: Metadata = { title: "Import & export" };
 
 export default async function ImportPage() {
   const user = await requireUser();
-  const db = getDb();
-  const accounts = listAccounts(db, user.userId).filter((account) => !account.archivedAt);
+  const db = await getDb();
+  const accounts = (await listAccounts(db, user.userId)).filter((account) => !account.archivedAt);
 
   return (
     <div className="mx-auto max-w-4xl">

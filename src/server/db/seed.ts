@@ -1,18 +1,18 @@
+import { eq } from "drizzle-orm";
 import type { AppDatabase } from "./client";
-import { getDb } from "./client";
 import { accountTypes, currencies, exchangeRates } from "./schema";
 import { CURRENCY_CODES, CURRENCIES } from "@/lib/money";
 
 /**
  * Reference data that is not user-owned. Idempotent: safe to run repeatedly.
  */
-export function seedReferenceData(database?: AppDatabase): void {
-  const db = database ?? getDb();
+export async function seedReferenceData(db: AppDatabase): Promise<void> {
   const now = Date.now();
 
   for (const code of CURRENCY_CODES) {
     const meta = CURRENCIES[code];
-    db.insert(currencies)
+    await db
+      .insert(currencies)
       .values({
         code: meta.code,
         name: meta.name,
@@ -23,8 +23,7 @@ export function seedReferenceData(database?: AppDatabase): void {
       .onConflictDoUpdate({
         target: currencies.code,
         set: { name: meta.name, symbol: meta.symbol, exponent: meta.exponent, locale: meta.locale },
-      })
-      .run();
+      });
   }
 
   const types = [
@@ -39,7 +38,8 @@ export function seedReferenceData(database?: AppDatabase): void {
   ];
 
   for (const type of types) {
-    db.insert(accountTypes)
+    await db
+      .insert(accountTypes)
       .values(type)
       .onConflictDoUpdate({
         target: accountTypes.code,
@@ -49,8 +49,7 @@ export function seedReferenceData(database?: AppDatabase): void {
           icon: type.icon,
           sortOrder: type.sortOrder,
         },
-      })
-      .run();
+      });
   }
 
   // Seed indicative USD-based rates so demo/imported multi-currency data has a
@@ -64,15 +63,17 @@ export function seedReferenceData(database?: AppDatabase): void {
   ];
 
   for (const rate of seedRates) {
-    const existing = db
+    const id = `${rate.base}-${rate.quote}-2026-01-01`;
+    const existing = await db
       .select({ id: exchangeRates.id })
       .from(exchangeRates)
-      .all()
-      .find((row) => row.id === `${rate.base}-${rate.quote}-2026-01-01`);
-    if (existing) continue;
-    db.insert(exchangeRates)
+      .where(eq(exchangeRates.id, id))
+      .limit(1);
+    if (existing.length > 0) continue;
+    await db
+      .insert(exchangeRates)
       .values({
-        id: `${rate.base}-${rate.quote}-2026-01-01`,
+        id,
         base: rate.base,
         quote: rate.quote,
         rateMicro: rate.rateMicro,
@@ -80,7 +81,6 @@ export function seedReferenceData(database?: AppDatabase): void {
         source: "reference",
         createdAt: now,
       })
-      .onConflictDoNothing()
-      .run();
+      .onConflictDoNothing();
   }
 }

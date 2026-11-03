@@ -12,16 +12,16 @@ export interface ResolvedRate {
   asOf: string | null;
 }
 
-function latestRate(
+async function latestRate(
   db: AppDatabase,
   base: string,
   quote: string,
   asOf: string,
   userId: string | null,
-): { rateMicro: number; asOf: string } | null {
+): Promise<{ rateMicro: number; asOf: string } | null> {
   // User-entered rates are stored with source 'manual:<userId>' and take
   // precedence over reference rates on the same date.
-  const rows = db
+  const rows = await db
     .select({
       rateMicro: exchangeRates.rateMicro,
       asOf: exchangeRates.asOf,
@@ -35,8 +35,7 @@ function latestRate(
         lte(exchangeRates.asOf, asOf),
       ),
     )
-    .orderBy(sql`${exchangeRates.asOf} desc`, sql`${exchangeRates.createdAt} desc`)
-    .all();
+    .orderBy(sql`${exchangeRates.asOf} desc`, sql`${exchangeRates.createdAt} desc`);
 
   const preferred = rows.find((row) =>
     userId ? row.source === `manual:${userId}` || row.source === "reference" : true,
@@ -49,20 +48,20 @@ function latestRate(
  * Resolve an exchange rate as of a calendar date, preserving the rate used for
  * historical entries. Never invents a rate: returns null when nothing is known.
  */
-export function resolveRate(
+export async function resolveRate(
   db: AppDatabase,
   from: string,
   to: string,
   asOf: string,
   userId: string | null = null,
-): ResolvedRate | null {
+): Promise<ResolvedRate | null> {
   if (!isCurrencyCode(from) || !isCurrencyCode(to)) return null;
   if (from === to) return { rateMicro: 1_000_000, source: "identity", asOf };
 
-  const direct = latestRate(db, from, to, asOf, userId);
+  const direct = await latestRate(db, from, to, asOf, userId);
   if (direct) return { rateMicro: direct.rateMicro, source: "direct", asOf: direct.asOf };
 
-  const inverse = latestRate(db, to, from, asOf, userId);
+  const inverse = await latestRate(db, to, from, asOf, userId);
   if (inverse && inverse.rateMicro > 0) {
     return {
       rateMicro: Math.round(1_000_000_000_000 / inverse.rateMicro),
@@ -73,8 +72,8 @@ export function resolveRate(
 
   // One intermediate hop (via USD, the reference currency for seeded rates).
   if (from !== "USD" && to !== "USD") {
-    const first = latestRate(db, from, "USD", asOf, userId);
-    const second = latestRate(db, "USD", to, asOf, userId);
+    const first = await latestRate(db, from, "USD", asOf, userId);
+    const second = await latestRate(db, "USD", to, asOf, userId);
     if (first && second) {
       return {
         rateMicro: Math.round((first.rateMicro * second.rateMicro) / 1_000_000),
@@ -87,14 +86,14 @@ export function resolveRate(
   return null;
 }
 
-export function requireRate(
+export async function requireRate(
   db: AppDatabase,
   from: string,
   to: string,
   asOf: string,
   userId: string | null = null,
-): ResolvedRate {
-  const rate = resolveRate(db, from, to, asOf, userId);
+): Promise<ResolvedRate> {
+  const rate = await resolveRate(db, from, to, asOf, userId);
   if (!rate) {
     throw new MoneyError(
       `No exchange rate available for ${from} → ${to} on ${asOf}. Add a rate in Settings before recording this transaction.`,
@@ -103,15 +102,15 @@ export function requireRate(
   return rate;
 }
 
-export function convertToBase(
+export async function convertToBase(
   db: AppDatabase,
   amountMinor: number,
   from: string,
   base: string,
   asOf: string,
   userId: string | null = null,
-): { amountMinor: number; rateMicro: number; asOf: string | null } {
-  const rate = requireRate(db, from, base, asOf, userId);
+): Promise<{ amountMinor: number; rateMicro: number; asOf: string | null }> {
+  const rate = await requireRate(db, from, base, asOf, userId);
   return {
     amountMinor: convertMinor(amountMinor, rate.rateMicro, from, base),
     rateMicro: rate.rateMicro,
@@ -119,14 +118,16 @@ export function convertToBase(
   };
 }
 
-export function listRates(db: AppDatabase): Array<{
-  id: string;
-  base: string;
-  quote: string;
-  rateMicro: number;
-  asOf: string;
-  source: string;
-}> {
+export async function listRates(db: AppDatabase): Promise<
+  Array<{
+    id: string;
+    base: string;
+    quote: string;
+    rateMicro: number;
+    asOf: string;
+    source: string;
+  }>
+> {
   return db
     .select({
       id: exchangeRates.id,
@@ -137,11 +138,10 @@ export function listRates(db: AppDatabase): Array<{
       source: exchangeRates.source,
     })
     .from(exchangeRates)
-    .orderBy(asc(exchangeRates.base), asc(exchangeRates.quote), sql`${exchangeRates.asOf} desc`)
-    .all();
+    .orderBy(asc(exchangeRates.base), asc(exchangeRates.quote), sql`${exchangeRates.asOf} desc`);
 }
 
-export function upsertRate(
+export async function upsertRate(
   db: AppDatabase,
   input: {
     userId: string;
@@ -150,7 +150,7 @@ export function upsertRate(
     rateMicro: number;
     asOf: string;
   },
-): void {
+): Promise<void> {
   if (input.base === input.quote) {
     throw new MoneyError("Choose two different currencies");
   }
@@ -158,7 +158,8 @@ export function upsertRate(
     throw new MoneyError("Rate must be greater than zero");
   }
   const id = randomUUID();
-  db.insert(exchangeRates)
+  await db
+    .insert(exchangeRates)
     .values({
       id,
       base: input.base,
@@ -171,6 +172,5 @@ export function upsertRate(
     .onConflictDoUpdate({
       target: [exchangeRates.base, exchangeRates.quote, exchangeRates.asOf],
       set: { rateMicro: input.rateMicro, source: `manual:${input.userId}` },
-    })
-    .run();
+    });
 }

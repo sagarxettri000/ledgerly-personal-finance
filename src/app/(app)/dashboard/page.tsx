@@ -36,12 +36,16 @@ const GOAL_COLORS = ["#399ED8", "#30568A", "#2F8F5B", "#C98A3C", "#B0578D"];
 
 export default async function DashboardPage() {
   const user = await requireUser();
-  const db = getDb();
-  const data = getDashboard(db, user.userId, user.timezone);
-  syncNotifications(db, user.userId, data.today, data.baseCurrency);
+  const db = await getDb();
+  const data = await getDashboard(db, user.userId, user.timezone);
+  await syncNotifications(db, user.userId, data.today, data.baseCurrency);
 
-  const accounts = listAccounts(db, user.userId).filter((row) => !row.archivedAt);
-  const categories = listCategories(db, user.userId).filter((row) => !row.archivedAt);
+  const [accountRows, categoryRows] = await Promise.all([
+    listAccounts(db, user.userId),
+    listCategories(db, user.userId),
+  ]);
+  const accounts = accountRows.filter((row) => !row.archivedAt);
+  const categories = categoryRows.filter((row) => !row.archivedAt);
   const daysLeft = Math.max(0, daysBetween(data.today, data.monthEnd));
   const budget = data.budgets.find(
     (row) => data.today >= row.startDate && data.today <= row.endDate,

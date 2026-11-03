@@ -39,11 +39,14 @@ const INTERVAL_LABEL: Record<BillingInterval, string> = {
 
 export default async function SubscriptionsPage() {
   const user = await requireUser();
-  const db = getDb();
+  const db = await getDb();
   const today = todayIn(user.timezone);
-  const subscriptions = listSubscriptions(db, user.userId, today);
+  const [subscriptions, categoryRows] = await Promise.all([
+    listSubscriptions(db, user.userId, today),
+    listCategories(db, user.userId),
+  ]);
   const summary = subscriptionSummary(subscriptions);
-  const categories = listCategories(db, user.userId).filter(
+  const categories = categoryRows.filter(
     (category) => category.kind === "expense" && !category.archivedAt,
   );
 

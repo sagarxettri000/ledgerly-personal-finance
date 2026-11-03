@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
+import { queryOne, queryRows } from "@/server/db/client";
 import {
   journalEntries,
   journalLines,
@@ -62,13 +63,16 @@ export class LedgerError extends MoneyError {}
  *
  * The write is atomic: an invalid draft leaves no partial rows behind.
  */
-export function postEntry(db: AppDatabase, input: PostEntryInput): PostedEntry {
+export async function postEntry(
+  db: AppDatabase,
+  input: PostEntryInput,
+): Promise<PostedEntry> {
   if (!isIsoDate(input.occurredOn)) throw new LedgerError("A valid date is required");
   if (input.lines.length < 2) throw new LedgerError("A journal entry needs at least two lines");
   if (!input.description.trim()) throw new LedgerError("A description is required");
 
   if (input.idempotencyKey) {
-    const existing = db
+    const [existing] = await db
       .select({ id: journalEntries.id })
       .from(journalEntries)
       .where(
@@ -77,7 +81,7 @@ export function postEntry(db: AppDatabase, input: PostEntryInput): PostedEntry {
           eq(journalEntries.idempotencyKey, input.idempotencyKey),
         ),
       )
-      .get();
+      .limit(1);
     if (existing) return { entryId: existing.id, created: false };
   }
 
@@ -87,7 +91,7 @@ export function postEntry(db: AppDatabase, input: PostEntryInput): PostedEntry {
   >();
   for (const line of input.lines) {
     if (accountsById.has(line.ledgerAccountId)) continue;
-    const account = db
+    const [account] = await db
       .select({
         id: ledgerAccounts.id,
         currency: ledgerAccounts.currency,
@@ -96,7 +100,7 @@ export function postEntry(db: AppDatabase, input: PostEntryInput): PostedEntry {
       })
       .from(ledgerAccounts)
       .where(eq(ledgerAccounts.id, line.ledgerAccountId))
-      .get();
+      .limit(1);
     if (!account || account.userId !== input.userId) {
       throw new LedgerError("Journal line references an unknown ledger account");
     }
@@ -129,46 +133,51 @@ export function postEntry(db: AppDatabase, input: PostEntryInput): PostedEntry {
     }
   }
 
-  return db.transaction((tx) => {
-    const next = tx
-      .get<{ n: number }>(
-        sql`select coalesce(max(${journalEntries.entryNumber}), 0) + 1 as n from ${journalEntries} where ${journalEntries.userId} = ${input.userId}`,
-      ) as { n: number } | undefined;
+  return db.transaction(async (tx) => {
+    const dbx = tx as unknown as AppDatabase;
+
+    // Serialize entry numbering per user. Without this, two simultaneous posts
+    // can read the same max(entry_number) and collide on the unique index.
+    await dbx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${input.userId})::bigint)`,
+    );
+
+    const next = await queryOne<{ n: number }>(
+      dbx,
+      sql`select coalesce(max(${journalEntries.entryNumber}), 0) + 1 as n
+          from ${journalEntries} where ${journalEntries.userId} = ${input.userId}`,
+    );
 
     const entryId = randomUUID();
     const now = Date.now();
 
-    tx.insert(journalEntries)
-      .values({
-        id: entryId,
-        userId: input.userId,
-        entryNumber: next?.n ?? 1,
-        occurredOn: input.occurredOn,
-        description: input.description.trim(),
-        kind: input.kind,
-        status: "posted",
-        sourceType: input.sourceType ?? null,
-        sourceId: input.sourceId ?? null,
-        idempotencyKey: input.idempotencyKey ?? null,
-        reversesEntryId: input.reversesEntryId ?? null,
-        fxRateMicro: input.fxRateMicro ?? null,
-        createdAt: now,
-      })
-      .run();
+    await dbx.insert(journalEntries).values({
+      id: entryId,
+      userId: input.userId,
+      entryNumber: Number(next?.n ?? 1),
+      occurredOn: input.occurredOn,
+      description: input.description.trim(),
+      kind: input.kind,
+      status: "posted",
+      sourceType: input.sourceType ?? null,
+      sourceId: input.sourceId ?? null,
+      idempotencyKey: input.idempotencyKey ?? null,
+      reversesEntryId: input.reversesEntryId ?? null,
+      fxRateMicro: input.fxRateMicro ?? null,
+      createdAt: now,
+    });
 
     for (const line of input.lines) {
       const account = accountsById.get(line.ledgerAccountId)!;
-      tx.insert(journalLines)
-        .values({
-          id: randomUUID(),
-          entryId,
-          ledgerAccountId: line.ledgerAccountId,
-          currency: account.currency,
-          debitMinor: line.side === "debit" ? line.amountMinor : 0,
-          creditMinor: line.side === "credit" ? line.amountMinor : 0,
-          memo: line.memo ?? null,
-        })
-        .run();
+      await dbx.insert(journalLines).values({
+        id: randomUUID(),
+        entryId,
+        ledgerAccountId: line.ledgerAccountId,
+        currency: account.currency,
+        debitMinor: line.side === "debit" ? line.amountMinor : 0,
+        creditMinor: line.side === "credit" ? line.amountMinor : 0,
+        memo: line.memo ?? null,
+      });
     }
 
     return { entryId, created: true };
@@ -176,30 +185,31 @@ export function postEntry(db: AppDatabase, input: PostEntryInput): PostedEntry {
 }
 
 /** Reverse a posted entry by posting its mirror image and marking the original. */
-export function reverseEntry(
+export async function reverseEntry(
   db: AppDatabase,
   input: { userId: string; entryId: string; description?: string; idempotencyKey?: string | null },
-): PostedEntry {
-  const original = db
+): Promise<PostedEntry> {
+  const [original] = await db
     .select()
     .from(journalEntries)
     .where(and(eq(journalEntries.id, input.entryId), eq(journalEntries.userId, input.userId)))
-    .get();
+    .limit(1);
   if (!original) throw new LedgerError("Journal entry not found");
   if (original.status === "reversed") throw new LedgerError("Journal entry is already reversed");
 
-  const lines = db
+  const lines = await db
     .select()
     .from(journalLines)
-    .where(eq(journalLines.entryId, original.id))
-    .all();
+    .where(eq(journalLines.entryId, original.id));
   if (lines.length === 0) throw new LedgerError("Journal entry has no lines");
 
-  return db.transaction((tx) => {
-    const posted = postEntry(tx as AppDatabase, {
+  return db.transaction(async (tx) => {
+    const dbx = tx as unknown as AppDatabase;
+    const posted = await postEntry(dbx, {
       userId: input.userId,
       occurredOn: original.occurredOn,
-      description: input.description ?? `Reversal of entry #${original.entryNumber}: ${original.description}`,
+      description:
+        input.description ?? `Reversal of entry #${original.entryNumber}: ${original.description}`,
       kind: "reversal",
       reversesEntryId: original.id,
       idempotencyKey: input.idempotencyKey ?? null,
@@ -210,10 +220,10 @@ export function reverseEntry(
         memo: line.memo ?? undefined,
       })),
     });
-    tx.update(journalEntries)
+    await dbx
+      .update(journalEntries)
       .set({ status: "reversed" })
-      .where(eq(journalEntries.id, original.id))
-      .run();
+      .where(eq(journalEntries.id, original.id));
     return posted;
   });
 }
@@ -233,17 +243,20 @@ export interface LedgerBalance {
 }
 
 /** Compute balances strictly from posted journal lines. */
-export function getLedgerBalances(db: AppDatabase, userId: string): LedgerBalance[] {
-  const accounts = db
+export async function getLedgerBalances(
+  db: AppDatabase,
+  userId: string,
+): Promise<LedgerBalance[]> {
+  const accounts = await db
     .select()
     .from(ledgerAccounts)
-    .where(eq(ledgerAccounts.userId, userId))
-    .all();
+    .where(eq(ledgerAccounts.userId, userId));
 
   // Every posted entry counts, including entries that have been reversed and
   // the explicit reversal entries that offset them. Excluding either side of a
   // reversal pair would double-count the correction.
-  const totals = db.all<{ ledger_account_id: string; d: number; c: number }>(
+  const totals = await queryRows<{ ledger_account_id: string; d: number; c: number }>(
+    db,
     sql`select jl.ledger_account_id as ledger_account_id,
                sum(jl.debit_minor) as d,
                sum(jl.credit_minor) as c
@@ -257,8 +270,8 @@ export function getLedgerBalances(db: AppDatabase, userId: string): LedgerBalanc
 
   return accounts.map((account) => {
     const total = totalsByAccount.get(account.id);
-    const debitMinor = total?.d ?? 0;
-    const creditMinor = total?.c ?? 0;
+    const debitMinor = Number(total?.d ?? 0);
+    const creditMinor = Number(total?.c ?? 0);
     const raw = debitMinor - creditMinor;
     return {
       ledgerAccountId: account.id,
@@ -276,11 +289,12 @@ export function getLedgerBalances(db: AppDatabase, userId: string): LedgerBalanc
 }
 
 /** Trial balance used by tests and the integrity check. */
-export function getTrialBalance(
+export async function getTrialBalance(
   db: AppDatabase,
   userId: string,
-): { balanced: boolean; byCurrency: Record<string, { debit: number; credit: number }> } {
-  const rows = db.all<{ currency: string; d: number; c: number }>(
+): Promise<{ balanced: boolean; byCurrency: Record<string, { debit: number; credit: number }> }> {
+  const rows = await queryRows<{ currency: string; d: number; c: number }>(
+    db,
     sql`select jl.currency as currency, sum(jl.debit_minor) as d, sum(jl.credit_minor) as c
         from journal_lines jl
         join journal_entries je on je.id = jl.entry_id
@@ -291,16 +305,19 @@ export function getTrialBalance(
   const byCurrency: Record<string, { debit: number; credit: number }> = {};
   let balanced = true;
   for (const row of rows) {
-    byCurrency[row.currency] = { debit: row.d, credit: row.c };
-    if (row.d !== row.c) balanced = false;
+    byCurrency[row.currency] = { debit: Number(row.d), credit: Number(row.c) };
+    if (Number(row.d) !== Number(row.c)) balanced = false;
   }
   return { balanced, byCurrency };
 }
 
 /** All imbalance problems for a user; empty array means the books are sound. */
-export function findLedgerProblems(db: AppDatabase, userId: string): string[] {
+export async function findLedgerProblems(
+  db: AppDatabase,
+  userId: string,
+): Promise<string[]> {
   const problems: string[] = [];
-  const trial = getTrialBalance(db, userId);
+  const trial = await getTrialBalance(db, userId);
   for (const [currency, totals] of Object.entries(trial.byCurrency)) {
     if (totals.debit !== totals.credit) {
       problems.push(
@@ -309,15 +326,17 @@ export function findLedgerProblems(db: AppDatabase, userId: string): string[] {
     }
   }
 
-  const negativeLines = db.get<{ n: number }>(
-    sql`select count(*) as n from journal_lines jl
+  const negativeLines = await queryOne<{ n: number }>(
+    db,
+    sql`select count(*)::int as n from journal_lines jl
         join journal_entries je on je.id = jl.entry_id
         where je.user_id = ${userId} and (jl.debit_minor < 0 or jl.credit_minor < 0)`,
   );
   if ((negativeLines?.n ?? 0) > 0) problems.push("Journal lines contain negative amounts");
 
-  const twoSided = db.get<{ n: number }>(
-    sql`select count(*) as n from journal_lines jl
+  const twoSided = await queryOne<{ n: number }>(
+    db,
+    sql`select count(*)::int as n from journal_lines jl
         join journal_entries je on je.id = jl.entry_id
         where je.user_id = ${userId}
           and ((jl.debit_minor > 0 and jl.credit_minor > 0) or (jl.debit_minor = 0 and jl.credit_minor = 0))`,

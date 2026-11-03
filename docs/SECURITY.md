@@ -18,7 +18,7 @@
 | Secret leakage | Repository | No secrets required to run; `.env` ignored; no keys in client bundles |
 | Dependency risk | Supply chain | Pinned ranges and lockfile; `npm audit` recorded below |
 | Denial of service | Auth, imports | Password length cap, CSV size cap, pagination caps, SQL window limits |
-| Database exposure | Local file | SQLite file lives under `./data` outside the web root and is git-ignored |
+| Database exposure | Local database directory / managed database | PGlite data lives under `./data`, outside the web root and git-ignored; managed PostgreSQL access is configured by server-only environment variables |
 
 ## Implemented controls
 
@@ -50,16 +50,17 @@ These are real gaps and are listed rather than glossed over:
 3. **No CSP header.** A strict nonce-based CSP should be added at the edge; untested here.
 4. **No distributed rate limiting.** The limiter is database-backed and works per instance; a
    serverless deployment with many instances still shares the database, but this was not load-tested.
-5. **No encryption at rest** beyond the host filesystem. SQLite is plaintext; production should use
-   an encrypted volume or a managed database with encryption.
-6. **No automated dependency audit in CI** (no CI exists yet). Run `npm audit` manually.
+5. **No encryption at rest** is provided by the local PGlite store; production should use a managed
+   PostgreSQL service with encryption and point-in-time recovery.
+6. **No automated dependency audit in CI.** CI runs typecheck, lint, tests and build, but dependency
+   advisories must still be reviewed with `npm audit`.
 7. **No penetration test.** Nothing in this repository should be described as audited or compliant.
 8. **No GDPR/CCPA compliance programme.** Account deletion anonymises and deactivates; it is not a
    substitute for a legal review.
 9. **Service worker** caches only static assets, but a compromised origin can still serve malicious
    JS; standard web threat model applies.
-10. **Local SQLite has no row-level security.** Ownership is enforced in the application layer and
-    tested; PostgreSQL RLS is documented but not enabled.
+10. **PostgreSQL row-level security is not enabled.** Ownership is enforced in the application
+    layer and covered by isolation tests; a database-level RLS policy would be an additional control.
 
 ## Operational recommendations before production
 

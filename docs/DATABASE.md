@@ -1,23 +1,22 @@
 # Database
 
-Local development uses **SQLite** via `better-sqlite3` and Drizzle ORM. The schema is defined in
+Local development and automated tests use **PGlite**, an embedded PostgreSQL engine. Set
+`DATABASE_URL` (or `POSTGRES_URL`) to connect to managed PostgreSQL; otherwise the application
+persists PGlite data under `DATABASE_PATH`. The schema is PostgreSQL-native Drizzle in
 `src/server/db/schema.ts`; migrations are generated into `drizzle/` and applied with
-`npm run db:migrate`. A PostgreSQL migration path is documented at the end.
-
-> The production prompt asked for PostgreSQL/Supabase. This machine has neither `psql` nor Docker, so
-> a PostgreSQL database could not be created or verified. Rather than claim one, the app uses SQLite
-> locally with a portable Drizzle schema. No production database exists.
+`npm run db:migrate`. The legacy SQLite migration archive is retained in `drizzle-sqlite/` and is
+not used by the current runtime.
 
 ---
 
 ## Conventions
 
 - IDs: application-generated UUIDv4 text.
-- Money: `INTEGER` minor units.
+- Money and exchange rates: `BIGINT` integer minor units/millionths; do not use floating-point values.
 - Dates: `TEXT` `YYYY-MM-DD` (calendar dates).
-- Timestamps: `INTEGER` epoch milliseconds.
+- Timestamps: `BIGINT` epoch milliseconds.
 - Every user-owned table carries `user_id`, and every query in the service layer filters on it.
-- Foreign keys are enforced (`PRAGMA foreign_keys = ON`), with deliberate `ON DELETE` behaviour.
+- PostgreSQL foreign keys are enforced, with deliberate `ON DELETE` behaviour.
 
 ---
 
@@ -90,8 +89,8 @@ references such as a deleted account on a bill). The service layer always includ
 `and eq(table.userId, userId)` in reads and writes; the UI never receives a query it can widen.
 
 Tests prove isolation (`keeps each user's books independent`,
-`prevents one user from posting against another user's account`). SQLite has no row-level security;
-PostgreSQL/Supabase would use RLS policies keyed on `auth.uid()` as an additional layer.
+`prevents one user from posting against another user's account`). PostgreSQL row-level security is
+not enabled; every service query must continue to enforce ownership explicitly.
 
 ---
 
@@ -140,18 +139,12 @@ Rules:
 
 ---
 
-## PostgreSQL migration path (not executed)
+## Runtime and migrations
 
-1. Change `drizzle.config.ts` `dialect` to `postgresql` and point `dbCredentials` at `DATABASE_URL`.
-2. Port `schema.ts` from `sqlite-core` to `pg-core`; `integer` money columns to `bigint`, text
-   timestamps to `timestamptz`.
-3. Add RLS policies for every user-owned table:
-   `create policy owner_all on transactions using (user_id = auth.uid()) with check (user_id = auth.uid());`
-4. Replace `better-sqlite3` with `postgres-js` in `src/server/db/client.ts`; Drizzle's API is
-   otherwise the same, but `db.get()`/`db.all()` raw helpers become `db.execute()` +
-   `.rows`, and transactions become `async`.
-5. Wrap multi-step operations in `db.transaction(async (tx) => …)` and make the service functions
-   async. The `postEntry` invariant checks remain unchanged.
-6. Re-run the ledger test suite against the Postgres database before trusting it.
-
-This port has **not** been performed or verified.
+- `DATABASE_URL` or `POSTGRES_URL` selects PostgreSQL through `postgres-js`.
+- Without either URL, `DATABASE_PATH` selects the local PGlite data directory.
+- `scripts/migrate.ts` uses the matching Drizzle migrator for each driver and applies the same
+  PostgreSQL migrations.
+- Tests use isolated in-memory PGlite instances and the same migration files as the runtime.
+- The PostgreSQL engine is verified through PGlite in CI. A separately managed PostgreSQL service
+  and production deployment have not been verified.

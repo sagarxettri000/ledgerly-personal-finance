@@ -11,8 +11,8 @@ export const metadata: Metadata = { title: "Analytics" };
 
 export default async function AnalyticsPage() {
   const user = await requireUser();
-  const db = getDb();
-  const data = getAnalytics(db, user.userId, user.timezone);
+  const db = await getDb();
+  const data = await getAnalytics(db, user.userId, user.timezone);
   const totalIncome = data.monthlySeries.reduce((sum, point) => sum + point.incomeMinor, 0);
   const totalExpense = data.monthlySeries.reduce((sum, point) => sum + point.expenseMinor, 0);
   const hasData = totalIncome > 0 || totalExpense > 0;

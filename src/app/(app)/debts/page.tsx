@@ -29,8 +29,8 @@ export const metadata: Metadata = { title: "Debts & loans" };
 
 export default async function DebtsPage() {
   const user = await requireUser();
-  const db = getDb();
-  const debts = listDebts(db, user.userId);
+  const db = await getDb();
+  const debts = await listDebts(db, user.userId);
   const summary = debtSummary(debts);
   const today = todayIn(user.timezone);
 

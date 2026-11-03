@@ -6,8 +6,9 @@ records, receipts, CSV import/export and notifications — without requiring a b
 
 > **Status:** implemented and locally verified. The private repository is
 > [github.com/sagarxettri000/ledgerly-personal-finance](https://github.com/sagarxettri000/ledgerly-personal-finance).
-> It has **not** been deployed to Vercel: the app uses SQLite and no hosted PostgreSQL database has
-> been provisioned, so a serverless deployment would not persist data. See
+> It has **not** been deployed to Vercel and no hosted PostgreSQL database has been provisioned.
+> Local development and tests use PGlite; the app can also connect to PostgreSQL using
+> `DATABASE_URL`. See
 > [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the exact state and the path to production.
 
 ---
@@ -120,7 +121,8 @@ See `.env.example`. Only four are read, all optional in development:
 
 | Name | Default | Notes |
 | --- | --- | --- |
-| `DATABASE_PATH` | `./data/ledgerly.db` | SQLite file |
+| `DATABASE_PATH` | `./data/ledgerly-pg` | Local PGlite data directory (ignored by git) |
+| `DATABASE_URL` | unset | Optional PostgreSQL connection string; takes precedence over PGlite |
 | `UPLOAD_DIR` | `./data/uploads` | Private receipts directory |
 | `SESSION_TTL_DAYS` | `30` | Session lifetime |
 | `DEV_SHOW_AUTH_LINKS` | `1` | Surfaces auth tokens in development logs |
@@ -132,10 +134,11 @@ No secret is required to run locally, and no credential is committed.
 ## Known limitations (honest list)
 
 - **No production deployment.** The private GitHub repository exists, but there is no Vercel
-  deployment or hosted database. The app is SQLite-backed and cannot persist on Vercel without a
-  PostgreSQL port.
-- **SQLite, not PostgreSQL.** The schema is written in Drizzle for SQLite. `docs/DATABASE.md`
-  documents the PostgreSQL migration path; it has not been executed.
+  deployment or hosted database. Configure a managed PostgreSQL database and durable receipt
+  storage before deploying to a serverless host.
+- **No hosted Postgres verification.** The schema and runtime support PostgreSQL, but this
+  environment has only verified the PGlite PostgreSQL engine; no managed PostgreSQL service has
+  been provisioned.
 - **No email delivery.** Verification and reset tokens are created and stored, but not emailed.
   In development the reset link is written to the server log.
 - **Notifications are pull-based.** They are generated when the app is opened; no cron worker runs.

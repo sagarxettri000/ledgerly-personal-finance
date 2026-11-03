@@ -4,7 +4,7 @@ import type { AppDatabase } from "@/server/db/client";
 import { auditLogs } from "@/server/db/schema";
 
 /** Security- and money-relevant events are recorded here. Never amounts' secrets. */
-export function writeAudit(
+export async function writeAudit(
   db: AppDatabase,
   input: {
     userId: string | null;
@@ -14,20 +14,18 @@ export function writeAudit(
     metadata?: Record<string, unknown> | null;
     ipHash?: string | null;
   },
-): void {
+): Promise<void> {
   try {
-    db.insert(auditLogs)
-      .values({
-        id: randomUUID(),
-        userId: input.userId,
-        action: input.action,
-        entityType: input.entityType,
-        entityId: input.entityId ?? null,
-        metadata: input.metadata ? JSON.stringify(input.metadata) : null,
-        ipHash: input.ipHash ?? null,
-        createdAt: Date.now(),
-      })
-      .run();
+    await db.insert(auditLogs).values({
+      id: randomUUID(),
+      userId: input.userId,
+      action: input.action,
+      entityType: input.entityType,
+      entityId: input.entityId ?? null,
+      metadata: input.metadata ? JSON.stringify(input.metadata) : null,
+      ipHash: input.ipHash ?? null,
+      createdAt: Date.now(),
+    });
   } catch {
     // Audit failures must not corrupt the financial operation that triggered
     // them, but they are surfaced in logs for operators.
@@ -35,12 +33,11 @@ export function writeAudit(
   }
 }
 
-export function listAuditLogs(db: AppDatabase, userId: string, limit = 50) {
+export async function listAuditLogs(db: AppDatabase, userId: string, limit = 50) {
   return db
     .select()
     .from(auditLogs)
     .where(eq(auditLogs.userId, userId))
     .orderBy(desc(auditLogs.createdAt))
-    .limit(limit)
-    .all();
+    .limit(limit);
 }

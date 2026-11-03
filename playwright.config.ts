@@ -3,7 +3,7 @@ import { defineConfig } from "@playwright/test";
 const PORT = 3100;
 
 /**
- * Browser tests run against a real Next.js server and a dedicated SQLite file.
+ * Browser tests run against a real Next.js server and a dedicated PGlite database.
  * Local runs use the installed Chrome; CI installs Playwright Chromium.
  */
 export default defineConfig({
@@ -27,7 +27,7 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 300_000,
     env: {
-      DATABASE_PATH: "./data/e2e.db",
+      DATABASE_PATH: "./data/e2e-pglite",
       UPLOAD_DIR: "./data/e2e-uploads",
       DEV_SHOW_AUTH_LINKS: "0",
     },

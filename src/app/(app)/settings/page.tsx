@@ -59,11 +59,13 @@ const DATE_FORMATS = ["MMM d, yyyy", "d MMM yyyy", "dd/MM/yyyy", "MM/dd/yyyy", "
 
 export default async function SettingsPage() {
   const user = await requireUser();
-  const db = getDb();
-  const profile = getProfile(db, user.userId);
-  const sessions = listSessions(db, user.userId);
-  const rates = listRates(db);
-  const dashboard = getDashboard(db, user.userId, user.timezone);
+  const db = await getDb();
+  const [profile, sessions, rates, dashboard] = await Promise.all([
+    getProfile(db, user.userId),
+    listSessions(db, user.userId),
+    listRates(db),
+    getDashboard(db, user.userId, user.timezone),
+  ]);
   const today = todayIn(user.timezone);
 
   const activeSessions = sessions.filter(

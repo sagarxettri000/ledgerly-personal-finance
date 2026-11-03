@@ -2,6 +2,7 @@
 
 import { useActionState, useEffect, useId, useState, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
+import { useRouter } from "next/navigation";
 import { Alert, Button } from "@/components/ui";
 import { idleState, type ActionState } from "@/server/actions/types";
 import { cn } from "@/lib/cn";
@@ -54,13 +55,16 @@ export function FormShell({
   footer?: ReactNode;
 }) {
   const [state, formAction] = useActionState(action, idleState);
+  const router = useRouter();
 
   useEffect(() => {
-    if (state.status === "success" && closeOnSuccess) {
+    if (state.status !== "success") return;
+    if (closeOnSuccess) {
       const dialog = document.querySelector("dialog[open]");
       if (dialog instanceof HTMLDialogElement) dialog.close();
     }
-  }, [state, closeOnSuccess]);
+    router.refresh();
+  }, [state, closeOnSuccess, router]);
 
   return (
     <form action={formAction} className={cn("space-y-4", className)}>

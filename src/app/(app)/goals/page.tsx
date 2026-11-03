@@ -31,10 +31,13 @@ const COLORS = ["#399ED8", "#30568A", "#2F8F5B", "#C98A3C", "#B0578D"];
 
 export default async function GoalsPage() {
   const user = await requireUser();
-  const db = getDb();
+  const db = await getDb();
   const today = todayIn(user.timezone);
-  const goals = listGoals(db, user.userId, today);
-  const accounts = listAccounts(db, user.userId).filter((account) => !account.archivedAt);
+  const [goals, accountRows] = await Promise.all([
+    listGoals(db, user.userId, today),
+    listAccounts(db, user.userId),
+  ]);
+  const accounts = accountRows.filter((account) => !account.archivedAt);
 
   const active = goals.filter((goal) => goal.status === "active");
   const achieved = goals.filter((goal) => goal.status === "achieved");

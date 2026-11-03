@@ -16,7 +16,7 @@ Application services  ──  ledger, transactions, accounts, budgets, goals,
         ▼
 Data access (Drizzle ORM, scoped by user_id)
         ▼
-SQLite (WAL, foreign keys on)          [PostgreSQL path documented]
+PostgreSQL (PGlite locally; postgres-js when DATABASE_URL is configured)
 ```
 
 Deliberate rules:
@@ -77,7 +77,7 @@ an error, never an assumption.
 - Dashboard, reports and lists are server-rendered; no transaction dataset is shipped to the client.
 - Charts and forms are small client islands; Recharts renders only the 12 aggregated monthly points.
 - Lists are paginated in SQL (`LIMIT/OFFSET`) with a bounded page size.
-- Aggregations run in SQLite, not JavaScript, except small in-memory summaries.
+- Aggregations run in PostgreSQL, not JavaScript, except small in-memory summaries.
 - Static assets are cached by the service worker; financial responses are never cached.
 
 ## Design system
@@ -101,6 +101,6 @@ navigation, native `<dialog>` for focus trapping, visible focus rings, progress 
 
 ## Testing architecture
 
-`tests/helpers.ts` builds an in-memory database, runs the real migrations, seeds reference data, and
-creates two users. Services receive that `db`, so tests exercise actual SQL, constraints and
-transaction behaviour rather than mocks.
+`tests/helpers.ts` builds an in-memory PGlite database, runs the real migrations, seeds reference
+data, and creates two users. Services receive that `db`, so tests exercise actual PostgreSQL SQL,
+constraints and transaction behaviour rather than mocks.

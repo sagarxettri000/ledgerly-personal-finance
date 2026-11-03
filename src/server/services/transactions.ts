@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql, type SQL } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
+import { queryOne, queryRows } from "@/server/db/client";
 import {
   accounts,
   attachments,
@@ -93,7 +94,7 @@ function assertAmount(amountMinor: number): void {
  * category (or equity) account, adding per-currency clearing lines when the
  * account currency differs from the base currency.
  */
-function accountAndCategoryLines(args: {
+async function accountAndCategoryLines(args: {
   db: AppDatabase;
   userId: string;
   baseCurrency: string;
@@ -103,7 +104,7 @@ function accountAndCategoryLines(args: {
   accountLedgerId: string;
   categoryLedgerId: string;
   direction: "debit-account" | "credit-account";
-}): DraftLine[] {
+}): Promise<DraftLine[]> {
   const lines: DraftLine[] = [];
   if (args.direction === "credit-account") {
     // Expense: debit the category account, credit the cash account.
@@ -120,8 +121,8 @@ function accountAndCategoryLines(args: {
   }
 
   if (args.accountCurrency !== args.baseCurrency) {
-    const clearingAccount = ensureClearingAccount(args.db, args.userId, args.accountCurrency);
-    const clearingBase = ensureClearingAccount(args.db, args.userId, args.baseCurrency);
+    const clearingAccount = await ensureClearingAccount(args.db, args.userId, args.accountCurrency);
+    const clearingBase = await ensureClearingAccount(args.db, args.userId, args.baseCurrency);
     if (args.direction === "credit-account") {
       lines.push(
         { ledgerAccountId: clearingAccount, side: "debit", amountMinor: args.amountMinor },
@@ -138,11 +139,11 @@ function accountAndCategoryLines(args: {
   return lines;
 }
 
-function buildTransaction(
+async function buildTransaction(
   db: AppDatabase,
   input: CreateTransactionInput,
-): { entry: Omit<Parameters<typeof postEntry>[1], "userId"> & { userId: string }; built: Omit<BuiltTransaction, "entryId"> } {
-  const baseCurrency = getBaseCurrency(db, input.userId);
+): Promise<{ entry: Omit<Parameters<typeof postEntry>[1], "userId"> & { userId: string }; built: Omit<BuiltTransaction, "entryId"> }> {
+  const baseCurrency = await getBaseCurrency(db, input.userId);
   if (!isIsoDate(input.occurredOn)) throw new MoneyError("Choose a valid date");
   const description = input.description.trim();
   if (!description) throw new MoneyError("Add a short description");
@@ -152,11 +153,11 @@ function buildTransaction(
     case "income":
     case "refund": {
       assertAmount(input.amountMinor);
-      const account = assertAccountOwned(db, input.userId, input.accountId);
+      const account = await assertAccountOwned(db, input.userId, input.accountId);
       if (account.classification === "liability") {
         throw new MoneyError("Income can only be recorded into an asset account");
       }
-      const category = getCategoryLedgerAccount(db, input.userId, input.categoryId);
+      const category = await getCategoryLedgerAccount(db, input.userId, input.categoryId);
       const expectedKind = input.type === "income" ? "income" : "expense";
       if (category.kind !== expectedKind) {
         throw new MoneyError(
@@ -165,15 +166,15 @@ function buildTransaction(
             : "Refunds must reference an expense category",
         );
       }
-      const rate = requireRate(db, account.currency, baseCurrency, input.occurredOn, input.userId);
+      const rate = await requireRate(db, account.currency, baseCurrency, input.occurredOn, input.userId);
       const baseAmountMinor = convertMinor(
         input.amountMinor,
         rate.rateMicro,
         account.currency,
         baseCurrency,
       );
-      const accountLedgerId = getAccountLedgerId(db, input.userId, account.id);
-      const lines = accountAndCategoryLines({
+      const accountLedgerId = await getAccountLedgerId(db, input.userId, account.id);
+      const lines = await accountAndCategoryLines({
         db,
         userId: input.userId,
         baseCurrency,
@@ -213,18 +214,18 @@ function buildTransaction(
 
     case "expense": {
       assertAmount(input.amountMinor);
-      const account = assertAccountOwned(db, input.userId, input.accountId);
+      const account = await assertAccountOwned(db, input.userId, input.accountId);
       if (account.classification === "liability") {
         throw new MoneyError("Record spending from an asset account, or use a transfer for cards");
       }
-      const rate = requireRate(db, account.currency, baseCurrency, input.occurredOn, input.userId);
+      const rate = await requireRate(db, account.currency, baseCurrency, input.occurredOn, input.userId);
       const baseAmountMinor = convertMinor(
         input.amountMinor,
         rate.rateMicro,
         account.currency,
         baseCurrency,
       );
-      const accountLedgerId = getAccountLedgerId(db, input.userId, account.id);
+      const accountLedgerId = await getAccountLedgerId(db, input.userId, account.id);
 
       const splitInputs =
         input.splits && input.splits.length > 0
@@ -244,7 +245,7 @@ function buildTransaction(
       for (let index = 0; index < splitInputs.length; index += 1) {
         const split = splitInputs[index]!;
         assertAmount(split.amountMinor);
-        const category = getCategoryLedgerAccount(db, input.userId, split.categoryId);
+        const category = await getCategoryLedgerAccount(db, input.userId, split.categoryId);
         if (category.kind !== "expense") throw new MoneyError("Choose an expense category");
         const isLast = index === splitInputs.length - 1;
         const splitBase = isLast
@@ -263,8 +264,8 @@ function buildTransaction(
         amountMinor: input.amountMinor,
       });
       if (account.currency !== baseCurrency) {
-        const clearingAccount = ensureClearingAccount(db, input.userId, account.currency);
-        const clearingBase = ensureClearingAccount(db, input.userId, baseCurrency);
+        const clearingAccount = await ensureClearingAccount(db, input.userId, account.currency);
+        const clearingBase = await ensureClearingAccount(db, input.userId, baseCurrency);
         lines.push(
           { ledgerAccountId: clearingAccount, side: "debit", amountMinor: input.amountMinor },
           { ledgerAccountId: clearingBase, side: "credit", amountMinor: baseAmountMinor },
@@ -307,8 +308,8 @@ function buildTransaction(
 
     case "transfer": {
       assertAmount(input.amountMinor);
-      const from = assertAccountOwned(db, input.userId, input.fromAccountId);
-      const to = assertAccountOwned(db, input.userId, input.toAccountId);
+      const from = await assertAccountOwned(db, input.userId, input.fromAccountId);
+      const to = await assertAccountOwned(db, input.userId, input.toAccountId);
       if (from.id === to.id) throw new MoneyError("Choose two different accounts");
       const feeMinor = input.feeMinor ?? 0;
       if (feeMinor < 0 || !Number.isSafeInteger(feeMinor)) {
@@ -322,20 +323,20 @@ function buildTransaction(
         assertAmount(input.toAmountMinor);
         toAmountMinor = input.toAmountMinor;
       } else {
-        const rate = requireRate(db, from.currency, to.currency, input.occurredOn, input.userId);
+        const rate = await requireRate(db, from.currency, to.currency, input.occurredOn, input.userId);
         toAmountMinor = convertMinor(input.amountMinor, rate.rateMicro, from.currency, to.currency);
       }
 
-      const fromLedgerId = getAccountLedgerId(db, input.userId, from.id);
-      const toLedgerId = getAccountLedgerId(db, input.userId, to.id);
+      const fromLedgerId = await getAccountLedgerId(db, input.userId, from.id);
+      const toLedgerId = await getAccountLedgerId(db, input.userId, to.id);
       const lines: DraftLine[] = [
         { ledgerAccountId: fromLedgerId, side: "credit", amountMinor: input.amountMinor },
         { ledgerAccountId: toLedgerId, side: "debit", amountMinor: toAmountMinor },
       ];
 
       if (from.currency !== to.currency) {
-        const clearingFrom = ensureClearingAccount(db, input.userId, from.currency);
-        const clearingTo = ensureClearingAccount(db, input.userId, to.currency);
+        const clearingFrom = await ensureClearingAccount(db, input.userId, from.currency);
+        const clearingTo = await ensureClearingAccount(db, input.userId, to.currency);
         lines.push(
           { ledgerAccountId: clearingFrom, side: "debit", amountMinor: input.amountMinor },
           { ledgerAccountId: clearingTo, side: "credit", amountMinor: toAmountMinor },
@@ -343,23 +344,23 @@ function buildTransaction(
       }
 
       if (feeMinor > 0) {
-        ensureCoreAccounts(db, input.userId);
-        const feeAccount = ensureSystemLedgerAccount(db, input.userId, {
+        await ensureCoreAccounts(db, input.userId);
+        const feeAccount = await ensureSystemLedgerAccount(db, input.userId, {
           code: "SYS-FEES",
           name: "Fees & Charges",
           kind: "expense",
           normalBalance: "debit",
           currency: baseCurrency,
         });
-        const feeRate = requireRate(db, from.currency, baseCurrency, input.occurredOn, input.userId);
+        const feeRate = await requireRate(db, from.currency, baseCurrency, input.occurredOn, input.userId);
         const feeBase = convertMinor(feeMinor, feeRate.rateMicro, from.currency, baseCurrency);
         lines.push(
           { ledgerAccountId: feeAccount, side: "debit", amountMinor: feeBase },
           { ledgerAccountId: fromLedgerId, side: "credit", amountMinor: feeMinor },
         );
         if (from.currency !== baseCurrency) {
-          const clearingFrom = ensureClearingAccount(db, input.userId, from.currency);
-          const clearingBase = ensureClearingAccount(db, input.userId, baseCurrency);
+          const clearingFrom = await ensureClearingAccount(db, input.userId, from.currency);
+          const clearingBase = await ensureClearingAccount(db, input.userId, baseCurrency);
           lines.push(
             { ledgerAccountId: clearingFrom, side: "debit", amountMinor: feeMinor },
             { ledgerAccountId: clearingBase, side: "credit", amountMinor: feeBase },
@@ -367,7 +368,7 @@ function buildTransaction(
         }
       }
 
-      const baseRate = requireRate(db, from.currency, baseCurrency, input.occurredOn, input.userId);
+      const baseRate = await requireRate(db, from.currency, baseCurrency, input.occurredOn, input.userId);
       const baseAmountMinor = convertMinor(
         input.amountMinor,
         baseRate.rateMicro,
@@ -404,23 +405,23 @@ function buildTransaction(
 
     case "adjustment": {
       assertAmount(input.amountMinor);
-      const account = assertAccountOwned(db, input.userId, input.accountId);
-      const rate = requireRate(db, account.currency, baseCurrency, input.occurredOn, input.userId);
+      const account = await assertAccountOwned(db, input.userId, input.accountId);
+      const rate = await requireRate(db, account.currency, baseCurrency, input.occurredOn, input.userId);
       const baseAmountMinor = convertMinor(
         input.amountMinor,
         rate.rateMicro,
         account.currency,
         baseCurrency,
       );
-      ensureCoreAccounts(db, input.userId);
-      const adjustAccount = ensureSystemLedgerAccount(db, input.userId, {
+      await ensureCoreAccounts(db, input.userId);
+      const adjustAccount = await ensureSystemLedgerAccount(db, input.userId, {
         code: "SYS-ADJUST",
         name: "Balance Adjustments",
         kind: "equity",
         normalBalance: "credit",
         currency: baseCurrency,
       });
-      const accountLedgerId = getAccountLedgerId(db, input.userId, account.id);
+      const accountLedgerId = await getAccountLedgerId(db, input.userId, account.id);
       const lines: DraftLine[] = [];
       if (input.direction === "increase") {
         lines.push(
@@ -434,8 +435,8 @@ function buildTransaction(
         );
       }
       if (account.currency !== baseCurrency) {
-        const clearingAccount = ensureClearingAccount(db, input.userId, account.currency);
-        const clearingBase = ensureClearingAccount(db, input.userId, baseCurrency);
+        const clearingAccount = await ensureClearingAccount(db, input.userId, account.currency);
+        const clearingBase = await ensureClearingAccount(db, input.userId, baseCurrency);
         lines.push(
           input.direction === "increase"
             ? { ledgerAccountId: clearingAccount, side: "credit", amountMinor: input.amountMinor }
@@ -485,17 +486,17 @@ export interface CreateTransactionResult {
   duplicate: boolean;
 }
 
-export function createTransaction(
+export async function createTransaction(
   db: AppDatabase,
   input: CreateTransactionInput,
-): CreateTransactionResult {
-  const { entry, built } = buildTransaction(db, input);
+): Promise<CreateTransactionResult> {
+  const { entry, built } = await buildTransaction(db, input);
 
-  return db.transaction((tx) => {
+  return db.transaction(async (tx) => {
     const dbx = tx as AppDatabase;
 
     if (input.idempotencyKey) {
-      const existing = dbx
+      const [existing] = await dbx
         .select({ transactionId: transactions.id, journalEntryId: transactions.journalEntryId })
         .from(transactions)
         .where(
@@ -504,7 +505,7 @@ export function createTransaction(
             eq(transactions.idempotencyKey, input.idempotencyKey),
           ),
         )
-        .get();
+        .limit(1);
       if (existing) {
         return {
           transactionId: existing.transactionId,
@@ -514,13 +515,13 @@ export function createTransaction(
       }
     }
 
-    const posted = postEntry(dbx, entry);
+    const posted = await postEntry(dbx, entry);
     if (!posted.created) {
-      const existing = dbx
+      const [existing] = await dbx
         .select({ id: transactions.id })
         .from(transactions)
         .where(eq(transactions.journalEntryId, posted.entryId))
-        .get();
+        .limit(1);
       if (existing) {
         return { transactionId: existing.id, journalEntryId: posted.entryId, duplicate: true };
       }
@@ -528,7 +529,7 @@ export function createTransaction(
 
     const transactionId = randomUUID();
     const now = Date.now();
-    dbx
+    await dbx
       .insert(transactions)
       .values({
         id: transactionId,
@@ -554,11 +555,11 @@ export function createTransaction(
         createdAt: now,
         updatedAt: now,
       })
-      .run();
+      ;
 
     if (built.splits) {
       for (const split of built.splits) {
-        dbx.insert(transactionSplits)
+        await dbx.insert(transactionSplits)
           .values({
             id: randomUUID(),
             transactionId,
@@ -566,11 +567,11 @@ export function createTransaction(
             amountMinor: split.amountMinor,
             note: split.note ?? null,
           })
-          .run();
+          ;
       }
     }
 
-    writeAudit(dbx, {
+    await writeAudit(dbx, {
       userId: input.userId,
       action: "transaction.created",
       entityType: "transaction",
@@ -582,11 +583,11 @@ export function createTransaction(
   });
 }
 
-export function voidTransaction(
+export async function voidTransaction(
   db: AppDatabase,
   input: { userId: string; transactionId: string },
-): void {
-  const txn = db
+): Promise<void> {
+  const [txn] = await db
     .select()
     .from(transactions)
     .where(
@@ -595,25 +596,25 @@ export function voidTransaction(
         eq(transactions.userId, input.userId),
       ),
     )
-    .get();
+    .limit(1);
   if (!txn) throw new MoneyError("Transaction not found");
   if (txn.status === "voided") throw new MoneyError("This transaction is already voided");
   if (!txn.journalEntryId) throw new MoneyError("Transaction is missing its journal entry");
 
-  db.transaction((tx) => {
+  await db.transaction(async (tx) => {
     const dbx = tx as AppDatabase;
-    reverseEntry(dbx, {
+    await reverseEntry(dbx, {
       userId: input.userId,
       entryId: txn.journalEntryId!,
       description: `Voided: ${txn.description}`,
       idempotencyKey: `void:${txn.id}`,
     });
-    dbx
+    await dbx
       .update(transactions)
       .set({ status: "voided", updatedAt: Date.now() })
       .where(eq(transactions.id, txn.id))
-      .run();
-    writeAudit(dbx, {
+      ;
+    await writeAudit(dbx, {
       userId: input.userId,
       action: "transaction.voided",
       entityType: "transaction",
@@ -626,11 +627,11 @@ export function voidTransaction(
  * Editing preserves ledger history: the original entry is reversed and a new
  * entry is posted with the corrected values.
  */
-export function updateTransaction(
+export async function updateTransaction(
   db: AppDatabase,
   input: { userId: string; transactionId: string; values: CreateTransactionInput },
-): void {
-  const existing = db
+): Promise<void> {
+  const [existing] = await db
     .select()
     .from(transactions)
     .where(
@@ -639,7 +640,7 @@ export function updateTransaction(
         eq(transactions.userId, input.userId),
       ),
     )
-    .get();
+    .limit(1);
   if (!existing) throw new MoneyError("Transaction not found");
   if (existing.status === "voided") throw new MoneyError("Voided transactions cannot be edited");
   if (!existing.journalEntryId) throw new MoneyError("Transaction is missing its journal entry");
@@ -650,22 +651,22 @@ export function updateTransaction(
     idempotencyKey: null,
   } as CreateTransactionInput;
 
-  const { entry, built } = buildTransaction(db, replacement);
+  const { entry, built } = await buildTransaction(db, replacement);
 
-  db.transaction((tx) => {
+  await db.transaction(async (tx) => {
     const dbx = tx as AppDatabase;
-    reverseEntry(dbx, {
+    await reverseEntry(dbx, {
       userId: input.userId,
       entryId: existing.journalEntryId!,
       description: `Corrected: ${existing.description}`,
       idempotencyKey: `edit:${existing.id}:${Date.now()}`,
     });
 
-    dbx.delete(transactionSplits).where(eq(transactionSplits.transactionId, existing.id)).run();
+    await dbx.delete(transactionSplits).where(eq(transactionSplits.transactionId, existing.id));
 
-    const posted = postEntry(dbx, entry);
+    const posted = await postEntry(dbx, entry);
     const now = Date.now();
-    dbx
+    await dbx
       .update(transactions)
       .set({
         type: built.type,
@@ -686,11 +687,11 @@ export function updateTransaction(
         updatedAt: now,
       })
       .where(eq(transactions.id, existing.id))
-      .run();
+      ;
 
     if (built.splits) {
       for (const split of built.splits) {
-        dbx.insert(transactionSplits)
+        await dbx.insert(transactionSplits)
           .values({
             id: randomUUID(),
             transactionId: existing.id,
@@ -698,11 +699,11 @@ export function updateTransaction(
             amountMinor: split.amountMinor,
             note: split.note ?? null,
           })
-          .run();
+          ;
       }
     }
 
-    writeAudit(dbx, {
+    await writeAudit(dbx, {
       userId: input.userId,
       action: "transaction.updated",
       entityType: "transaction",
@@ -750,11 +751,11 @@ export interface TransactionFilters {
   pageSize?: number;
 }
 
-export function listTransactions(
+export async function listTransactions(
   db: AppDatabase,
   userId: string,
   filters: TransactionFilters = {},
-): { rows: TransactionRow[]; total: number; page: number; pageSize: number } {
+): Promise<{ rows: TransactionRow[]; total: number; page: number; pageSize: number }> {
   const page = Math.max(1, filters.page ?? 1);
   const pageSize = Math.min(100, Math.max(5, filters.pageSize ?? 25));
 
@@ -775,19 +776,21 @@ export function listTransactions(
 
   const whereClause = sql.join(conditions, sql` and `);
 
-  const totalRow = db.get<{ n: number }>(
-    sql`select count(*) as n from transactions t where ${whereClause}`,
+  const totalRow = await queryOne<{ n: number }>(
+    db,
+    sql`select count(*)::int as n from transactions t where ${whereClause}`,
   );
 
-  const rows = db.all<Record<string, unknown>>(
-    sql`select t.id, t.type, t.occurred_on as occurredOn, t.description, t.merchant, t.notes,
-               t.amount_minor as amountMinor, t.currency, t.base_amount_minor as baseAmountMinor,
-               t.base_currency as baseCurrency, t.status, t.account_id as accountId,
-               t.counter_account_id as counterAccountId, t.category_id as categoryId,
-               t.journal_entry_id as journalEntryId, t.tags, t.created_at as createdAt,
-               a.name as accountName, ca.name as counterAccountName,
-               c.name as categoryName, c.color as categoryColor, c.icon as categoryIcon,
-               (select count(*) from attachments att where att.transaction_id = t.id) as attachmentCount
+  const rows = await queryRows<Record<string, unknown>>(
+    db,
+    sql`select t.id, t.type, t.occurred_on as "occurredOn", t.description, t.merchant, t.notes,
+               t.amount_minor as "amountMinor", t.currency, t.base_amount_minor as "baseAmountMinor",
+               t.base_currency as "baseCurrency", t.status, t.account_id as "accountId",
+               t.counter_account_id as "counterAccountId", t.category_id as "categoryId",
+               t.journal_entry_id as "journalEntryId", t.tags, t.created_at as "createdAt",
+               a.name as "accountName", ca.name as "counterAccountName",
+               c.name as "categoryName", c.color as "categoryColor", c.icon as "categoryIcon",
+               (select count(*)::int from attachments att where att.transaction_id = t.id) as "attachmentCount"
         from transactions t
         left join accounts a on a.id = t.account_id
         left join accounts ca on ca.id = t.counter_account_id
@@ -799,17 +802,17 @@ export function listTransactions(
 
   return {
     rows: rows as unknown as TransactionRow[],
-    total: totalRow?.n ?? 0,
+    total: Number(totalRow?.n ?? 0),
     page,
     pageSize,
   };
 }
 
-export function getTransaction(
+export async function getTransaction(
   db: AppDatabase,
   userId: string,
   transactionId: string,
-): (TransactionRow & {
+): Promise<(TransactionRow & {
   journal: Array<{
     id: string;
     entryNumber: number;
@@ -829,30 +832,38 @@ export function getTransaction(
     sizeBytes: number;
     createdAt: number;
   }>;
-}) | null {
-  const txn = db
+}) | null> {
+  const [txn] = await db
     .select()
     .from(transactions)
     .where(and(eq(transactions.id, transactionId), eq(transactions.userId, userId)))
-    .get();
+    .limit(1);
   if (!txn) return null;
 
-  const accountRow = txn.accountId
-    ? db.select({ name: accounts.name }).from(accounts).where(eq(accounts.id, txn.accountId)).get()
-    : null;
-  const counterRow = txn.counterAccountId
-    ? db.select({ name: accounts.name }).from(accounts).where(eq(accounts.id, txn.counterAccountId)).get()
-    : null;
-  const categoryRow = txn.categoryId
-    ? db
+  const [accountRow] = txn.accountId
+    ? await db
+        .select({ name: accounts.name })
+        .from(accounts)
+        .where(eq(accounts.id, txn.accountId))
+        .limit(1)
+    : [];
+  const [counterRow] = txn.counterAccountId
+    ? await db
+        .select({ name: accounts.name })
+        .from(accounts)
+        .where(eq(accounts.id, txn.counterAccountId))
+        .limit(1)
+    : [];
+  const [categoryRow] = txn.categoryId
+    ? await db
         .select({ name: categories.name, color: categories.color, icon: categories.icon })
         .from(categories)
         .where(eq(categories.id, txn.categoryId))
-        .get()
-    : null;
+        .limit(1)
+    : [];
 
   const journal = txn.journalEntryId
-    ? db.all<{
+    ? await queryRows<{
         id: string;
         entryNumber: number;
         description: string;
@@ -864,10 +875,11 @@ export function getTransaction(
         currency: string;
         ledgerName: string;
       }>(
-        sql`select je.id, je.entry_number as entryNumber, je.description,
-                   je.occurred_on as occurredOn, je.kind, je.status,
-                   jl.debit_minor as debitMinor, jl.credit_minor as creditMinor, jl.currency,
-                   la.name as ledgerName
+        db,
+        sql`select je.id, je.entry_number as "entryNumber", je.description,
+                   je.occurred_on as "occurredOn", je.kind, je.status,
+                   jl.debit_minor as "debitMinor", jl.credit_minor as "creditMinor", jl.currency,
+                   la.name as "ledgerName"
             from journal_entries je
             join journal_lines jl on jl.entry_id = je.id
             join ledger_accounts la on la.id = jl.ledger_account_id
@@ -876,7 +888,7 @@ export function getTransaction(
       )
     : [];
 
-  const files = db
+  const files = await db
     .select({
       id: attachments.id,
       originalName: attachments.originalName,
@@ -885,8 +897,7 @@ export function getTransaction(
       createdAt: attachments.createdAt,
     })
     .from(attachments)
-    .where(and(eq(attachments.transactionId, txn.id), eq(attachments.userId, userId)))
-    .all();
+    .where(and(eq(attachments.transactionId, txn.id), eq(attachments.userId, userId)));
 
   return {
     id: txn.id,
@@ -917,60 +928,65 @@ export function getTransaction(
   };
 }
 
-export function recentTransactions(
+export async function recentTransactions(
   db: AppDatabase,
   userId: string,
   limit = 6,
-): TransactionRow[] {
-  return listTransactions(db, userId, { pageSize: Math.max(limit, 5) }).rows.slice(0, limit);
+): Promise<TransactionRow[]> {
+  return (await listTransactions(db, userId, { pageSize: Math.max(limit, 5) })).rows.slice(
+    0,
+    limit,
+  );
 }
 
-export function getTransactionCounts(
+export async function getTransactionCounts(
   db: AppDatabase,
   userId: string,
   from: string,
   to: string,
-): { incomeMinor: number; expenseMinor: number; transferMinor: number; count: number } {
-  const row = db.get<{
+): Promise<{ incomeMinor: number; expenseMinor: number; transferMinor: number; count: number }> {
+  const row = await queryOne<{
     income: number;
     expense: number;
     transfer: number;
     n: number;
   }>(
+    db,
     sql`select
           coalesce(sum(case when type = 'income' then base_amount_minor
-                            when type = 'refund' then -base_amount_minor else 0 end), 0) as income,
-          coalesce(sum(case when type = 'expense' then base_amount_minor else 0 end), 0) as expense,
-          coalesce(sum(case when type = 'transfer' then base_amount_minor else 0 end), 0) as transfer,
-          count(*) as n
+                            when type = 'refund' then -base_amount_minor else 0 end), 0)::int as income,
+          coalesce(sum(case when type = 'expense' then base_amount_minor else 0 end), 0)::int as expense,
+          coalesce(sum(case when type = 'transfer' then base_amount_minor else 0 end), 0)::int as transfer,
+          count(*)::int as n
         from transactions
         where user_id = ${userId} and status = 'posted'
           and occurred_on >= ${from} and occurred_on <= ${to}`,
   );
   return {
-    incomeMinor: row?.income ?? 0,
-    expenseMinor: row?.expense ?? 0,
-    transferMinor: row?.transfer ?? 0,
-    count: row?.n ?? 0,
+    incomeMinor: Number(row?.income ?? 0),
+    expenseMinor: Number(row?.expense ?? 0),
+    transferMinor: Number(row?.transfer ?? 0),
+    count: Number(row?.n ?? 0),
   };
 }
 
 /** Ledger-level category spend, used for budgets and reports (base currency). */
-export function categorySpend(
+export async function categorySpend(
   db: AppDatabase,
   userId: string,
   from: string,
   to: string,
-): Array<{ categoryId: string; name: string; color: string; kind: "income" | "expense"; totalMinor: number }> {
-  const rows = db.all<{
+): Promise<Array<{ categoryId: string; name: string; color: string; kind: "income" | "expense"; totalMinor: number }>> {
+  const rows = await queryRows<{
     categoryId: string;
     name: string;
     color: string;
     kind: "income" | "expense";
     totalMinor: number;
   }>(
-    sql`select c.id as categoryId, c.name, c.color, c.kind,
-               sum(jl.debit_minor - jl.credit_minor) as totalMinor
+    db,
+    sql`select c.id as "categoryId", c.name, c.color, c.kind,
+               sum(jl.debit_minor - jl.credit_minor) as "totalMinor"
         from journal_lines jl
         join journal_entries je on je.id = jl.entry_id
         join ledger_accounts la on la.id = jl.ledger_account_id
@@ -981,7 +997,7 @@ export function categorySpend(
         group by c.id, c.name, c.color, c.kind
         having sum(jl.debit_minor - jl.credit_minor) <> 0`,
   );
-  return rows;
+  return rows.map((row) => ({ ...row, totalMinor: Number(row.totalMinor) }));
 }
 
 export function tagsForTransaction(tags: string | null): string[] {

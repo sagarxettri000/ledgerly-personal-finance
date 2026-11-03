@@ -4,9 +4,10 @@
 
 **Ledgerly is not deployed to Vercel.** The private GitHub repository exists at
 <https://github.com/sagarxettri000/ledgerly-personal-finance>. There is no Vercel project/deployment
-and no hosted PostgreSQL database (this machine has neither `psql` nor Docker). The app is
-SQLite-backed, so deploying it to Vercel as-is would lose data on a cold start. That deployment was
-deliberately not performed.
+or hosted PostgreSQL database. Local development and automated tests use PGlite; the application
+also supports managed PostgreSQL through `DATABASE_URL`. A production deployment has not been
+configured or verified, and local receipt storage is not suitable for an ephemeral serverless
+filesystem.
 
 Verified locally:
 
@@ -24,55 +25,53 @@ Verified locally:
 
 ```bash
 npm install
-cp .env.example .env
 npm run db:migrate
 npm run dev
 ```
 
-Environment variables (all optional locally):
+Environment variables:
 
 | Name | Default | Purpose |
 | --- | --- | --- |
-| `DATABASE_PATH` | `./data/ledgerly.db` | SQLite file location |
+| `DATABASE_PATH` | `./data/ledgerly-pg` | Local PGlite data directory |
+| `DATABASE_URL` | unset | Managed PostgreSQL connection; takes precedence over PGlite |
+| `DATABASE_URL_UNPOOLED` | unset | Direct connection used for migrations when configured |
 | `UPLOAD_DIR` | `./data/uploads` | Private receipt storage |
 | `SESSION_TTL_DAYS` | `30` | Session lifetime |
 | `DEV_SHOW_AUTH_LINKS` | `1` | Development-only auth token visibility |
 
-The database file and uploads are git-ignored. Deleting `./data` resets the app.
+The database directory and uploads are git-ignored. `npm run db:reset` removes only local database
+and upload paths inside `./data`, and refuses to run when a PostgreSQL URL is configured.
 
 ---
 
-## Moving to PostgreSQL + Vercel
+## Production deployment prerequisites
 
-This is the intended production shape, and it is **not executed or verified**. The repository and
-CI workflow are in place; the missing prerequisite is a managed PostgreSQL database and the data
-layer port.
+The PostgreSQL runtime is implemented, but deployment is **not executed or verified**. Before
+deploying:
 
-1. **Provision PostgreSQL** (Supabase, Neon, RDS). Record the pooled and direct connection strings.
-2. **Port the data layer** following `docs/DATABASE.md` (pg-core schema, async transactions,
-   RLS policies). Re-run the ledger suite against Postgres and require it to pass.
-3. **Migrate data** with a one-off script that replays users, accounts, categories, journal entries
-   and lines in order; reconcile with `findLedgerProblems` for every user.
-4. **Environment variables** in Vercel (Production and Preview separately):
+1. **Provision PostgreSQL** (Supabase, Neon, RDS). The managed service itself has not been tested
+   here; the same PostgreSQL migrations and query paths are tested with PGlite.
+2. **Configure environment variables** in Vercel (Production and Preview separately):
    - `DATABASE_URL` (pooled)
-   - `DIRECT_URL` (migrations)
+   - `DATABASE_URL_UNPOOLED` (direct connection for the migration command)
    - `UPLOAD_DIR` or an object-storage bucket for receipts (Vercel's filesystem is ephemeral)
    - `SESSION_TTL_DAYS`
    - `APP_URL`
-5. **Storage**: replace the local filesystem adapter in `src/server/services/attachments.ts` with a
+3. **Storage**: replace the local filesystem adapter in `src/server/services/attachments.ts` with a
    private bucket (signed URLs or authenticated streaming). Do not place receipts in `public/`.
-6. **Email**: implement a transactional provider for verification and reset tokens. Until then,
+4. **Email**: implement a transactional provider for verification and reset tokens. Until then,
    those flows cannot complete for real users. Never enable `DEV_SHOW_AUTH_LINKS` in production.
-7. **Background jobs**: schedule `syncNotifications` (and future bill reminders) with a cron job.
+5. **Background jobs**: schedule `syncNotifications` (and future bill reminders) with a cron job.
    The generator is safe to run repeatedly thanks to dedupe keys.
-8. **Monitoring**: add Sentry (server + client) with PII scrubbing, uptime checks on `/api/health`,
+6. **Monitoring**: add Sentry (server + client) with PII scrubbing, uptime checks on `/api/health`,
    and alerts on 5xx and repeated auth failures.
-9. **Deploy**: connect the repository to Vercel, set Preview/Production environments, run migrations
-   against the direct URL as a release step, then verify the deployed origin.
+7. **Deploy**: connect the repository to Vercel, set Preview/Production environments, run
+   `npm run db:migrate` as a release step, then verify the deployed origin.
 
 ### Pre-deployment checklist
 
-- [ ] PostgreSQL migrations applied and ledger tests pass against Postgres
+- [ ] Managed PostgreSQL connection and migrations verified
 - [ ] `npm audit --omit=dev` reviewed
 - [ ] Secrets in the platform store, not in git
 - [ ] HTTPS + HSTS enabled; secure cookies confirmed
@@ -88,8 +87,9 @@ layer port.
 
 ## Vercel configuration notes
 
-- Node runtime is required for `better-sqlite3`; after the Postgres port, no native SQLite
-  dependency remains.
+- Node runtime is required for the PostgreSQL driver and filesystem receipt operations.
+- Production fails closed unless `DATABASE_URL`/`POSTGRES_URL` or an explicit persistent
+  `DATABASE_PATH` is configured; do not rely on ephemeral PGlite storage for Vercel.
 - Set the build command to `npm run build` and the install command to `npm ci`.
 - Do not run `npm run db:migrate` at runtime from multiple instances. Run it once as a release step
   or a dedicated job with the direct connection string.

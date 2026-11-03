@@ -1,19 +1,22 @@
 import { sql } from "drizzle-orm";
 import {
+  bigint,
+  boolean,
   check,
   index,
   integer,
-  sqliteTable,
+  pgTable,
   text,
   uniqueIndex,
-} from "drizzle-orm/sqlite-core";
+} from "drizzle-orm/pg-core";
 
 /**
  * Ledgerly schema.
  *
  * Conventions
  * - IDs are application-generated UUIDv4 strings.
- * - Money is stored as INTEGER minor units (e.g. paisa/cents). Never floats.
+ * - Money and exchange rates are stored as BIGINT integers (minor units and
+ *   micro-rates). Never floats.
  * - `occurred_on` / `due_date` are calendar dates in `YYYY-MM-DD` form, which
  *   avoids timezone drift for financial periods. "Today" is derived in the
  *   user's timezone by the application layer.
@@ -22,13 +25,14 @@ import {
  *   every query and tested at the data layer.
  */
 
-const ts = (name: string) => integer(name, { mode: "number" });
+const ts = (name: string) => bigint(name, { mode: "number" });
+const amount = (name: string) => bigint(name, { mode: "number" });
 
 /* -------------------------------------------------------------------------- */
 /* Identity                                                                    */
 /* -------------------------------------------------------------------------- */
 
-export const users = sqliteTable(
+export const users = pgTable(
   "users",
   {
     id: text("id").primaryKey(),
@@ -47,7 +51,7 @@ export const users = sqliteTable(
   ],
 );
 
-export const profiles = sqliteTable(
+export const profiles = pgTable(
   "profiles",
   {
     userId: text("user_id")
@@ -65,21 +69,21 @@ export const profiles = sqliteTable(
   (t) => [index("profiles_currency_idx").on(t.primaryCurrency)],
 );
 
-export const userPreferences = sqliteTable("user_preferences", {
+export const userPreferences = pgTable("user_preferences", {
   userId: text("user_id")
     .primaryKey()
     .references(() => users.id, { onDelete: "cascade" }),
   theme: text("theme").notNull().default("system"),
   weekStartsOn: integer("week_starts_on").notNull().default(0),
-  notifyBills: integer("notify_bills", { mode: "boolean" }).notNull().default(true),
-  notifyBudgets: integer("notify_budgets", { mode: "boolean" }).notNull().default(true),
-  notifyGoals: integer("notify_goals", { mode: "boolean" }).notNull().default(true),
-  notifySecurity: integer("notify_security", { mode: "boolean" }).notNull().default(true),
+  notifyBills: boolean("notify_bills").notNull().default(true),
+  notifyBudgets: boolean("notify_budgets").notNull().default(true),
+  notifyGoals: boolean("notify_goals").notNull().default(true),
+  notifySecurity: boolean("notify_security").notNull().default(true),
   dashboardWidgets: text("dashboard_widgets"), // JSON array of widget keys
   updatedAt: ts("updated_at").notNull(),
 });
 
-export const sessions = sqliteTable(
+export const sessions = pgTable(
   "sessions",
   {
     id: text("id").primaryKey(),
@@ -100,7 +104,7 @@ export const sessions = sqliteTable(
   ],
 );
 
-export const authTokens = sqliteTable(
+export const authTokens = pgTable(
   "auth_tokens",
   {
     id: text("id").primaryKey(),
@@ -119,13 +123,13 @@ export const authTokens = sqliteTable(
   ],
 );
 
-export const loginAttempts = sqliteTable(
+export const loginAttempts = pgTable(
   "login_attempts",
   {
     id: text("id").primaryKey(),
     emailLower: text("email_lower").notNull(),
     ipHash: text("ip_hash"),
-    success: integer("success", { mode: "boolean" }).notNull(),
+    success: boolean("success").notNull(),
     createdAt: ts("created_at").notNull(),
   },
   (t) => [index("login_attempts_lookup_idx").on(t.emailLower, t.createdAt)],
@@ -135,7 +139,7 @@ export const loginAttempts = sqliteTable(
 /* Reference data                                                              */
 /* -------------------------------------------------------------------------- */
 
-export const currencies = sqliteTable("currencies", {
+export const currencies = pgTable("currencies", {
   code: text("code").primaryKey(),
   name: text("name").notNull(),
   symbol: text("symbol").notNull(),
@@ -143,13 +147,13 @@ export const currencies = sqliteTable("currencies", {
   locale: text("locale").notNull().default("en-US"),
 });
 
-export const exchangeRates = sqliteTable(
+export const exchangeRates = pgTable(
   "exchange_rates",
   {
     id: text("id").primaryKey(),
     base: text("base").notNull(),
     quote: text("quote").notNull(),
-    rateMicro: integer("rate_micro").notNull(), // 1 base = rateMicro / 1e6 quote
+    rateMicro: amount("rate_micro").notNull(), // 1 base = rateMicro / 1e6 quote
     asOf: text("as_of").notNull(),
     source: text("source").notNull().default("manual"),
     createdAt: ts("created_at").notNull(),
@@ -162,7 +166,7 @@ export const exchangeRates = sqliteTable(
   ],
 );
 
-export const accountTypes = sqliteTable("account_types", {
+export const accountTypes = pgTable("account_types", {
   code: text("code").primaryKey(),
   label: text("label").notNull(),
   classification: text("classification").notNull(), // asset | liability
@@ -174,7 +178,7 @@ export const accountTypes = sqliteTable("account_types", {
 /* Accounts and categories                                                     */
 /* -------------------------------------------------------------------------- */
 
-export const accounts = sqliteTable(
+export const accounts = pgTable(
   "accounts",
   {
     id: text("id").primaryKey(),
@@ -191,7 +195,7 @@ export const accounts = sqliteTable(
     institution: text("institution"),
     notes: text("notes"),
     color: text("color"),
-    openingBalanceMinor: integer("opening_balance_minor").notNull().default(0),
+    openingBalanceMinor: amount("opening_balance_minor").notNull().default(0),
     archivedAt: ts("archived_at"),
     createdAt: ts("created_at").notNull(),
     updatedAt: ts("updated_at").notNull(),
@@ -202,7 +206,7 @@ export const accounts = sqliteTable(
   ],
 );
 
-export const categories = sqliteTable(
+export const categories = pgTable(
   "categories",
   {
     id: text("id").primaryKey(),
@@ -224,7 +228,7 @@ export const categories = sqliteTable(
   ],
 );
 
-export const ledgerAccounts = sqliteTable(
+export const ledgerAccounts = pgTable(
   "ledger_accounts",
   {
     id: text("id").primaryKey(),
@@ -242,7 +246,7 @@ export const ledgerAccounts = sqliteTable(
     categoryId: text("category_id").references(() => categories.id, {
       onDelete: "restrict",
     }),
-    isSystem: integer("is_system", { mode: "boolean" }).notNull().default(false),
+    isSystem: boolean("is_system").notNull().default(false),
     createdAt: ts("created_at").notNull(),
   },
   (t) => [
@@ -265,7 +269,7 @@ export const ledgerAccounts = sqliteTable(
 /* Double-entry journal                                                        */
 /* -------------------------------------------------------------------------- */
 
-export const journalEntries = sqliteTable(
+export const journalEntries = pgTable(
   "journal_entries",
   {
     id: text("id").primaryKey(),
@@ -281,7 +285,7 @@ export const journalEntries = sqliteTable(
     sourceId: text("source_id"),
     idempotencyKey: text("idempotency_key"),
     reversesEntryId: text("reverses_entry_id"),
-    fxRateMicro: integer("fx_rate_micro"),
+    fxRateMicro: amount("fx_rate_micro"),
     createdAt: ts("created_at").notNull(),
   },
   (t) => [
@@ -296,7 +300,7 @@ export const journalEntries = sqliteTable(
   ],
 );
 
-export const journalLines = sqliteTable(
+export const journalLines = pgTable(
   "journal_lines",
   {
     id: text("id").primaryKey(),
@@ -307,8 +311,8 @@ export const journalLines = sqliteTable(
       .notNull()
       .references(() => ledgerAccounts.id, { onDelete: "restrict" }),
     currency: text("currency").notNull(),
-    debitMinor: integer("debit_minor").notNull().default(0),
-    creditMinor: integer("credit_minor").notNull().default(0),
+    debitMinor: amount("debit_minor").notNull().default(0),
+    creditMinor: amount("credit_minor").notNull().default(0),
     memo: text("memo"),
   },
   (t) => [
@@ -326,7 +330,7 @@ export const journalLines = sqliteTable(
 /* Transactions (user-facing projection over the journal)                      */
 /* -------------------------------------------------------------------------- */
 
-export const transactions = sqliteTable(
+export const transactions = pgTable(
   "transactions",
   {
     id: text("id").primaryKey(),
@@ -338,11 +342,11 @@ export const transactions = sqliteTable(
     description: text("description").notNull(),
     merchant: text("merchant"),
     notes: text("notes"),
-    amountMinor: integer("amount_minor").notNull(),
+    amountMinor: amount("amount_minor").notNull(),
     currency: text("currency").notNull(),
-    baseAmountMinor: integer("base_amount_minor").notNull(),
+    baseAmountMinor: amount("base_amount_minor").notNull(),
     baseCurrency: text("base_currency").notNull(),
-    fxRateMicro: integer("fx_rate_micro").notNull().default(1_000_000),
+    fxRateMicro: amount("fx_rate_micro").notNull().default(1_000_000),
     accountId: text("account_id").references(() => accounts.id, {
       onDelete: "restrict",
     }),
@@ -378,7 +382,7 @@ export const transactions = sqliteTable(
   ],
 );
 
-export const transactionSplits = sqliteTable(
+export const transactionSplits = pgTable(
   "transaction_splits",
   {
     id: text("id").primaryKey(),
@@ -388,7 +392,7 @@ export const transactionSplits = sqliteTable(
     categoryId: text("category_id")
       .notNull()
       .references(() => categories.id, { onDelete: "restrict" }),
-    amountMinor: integer("amount_minor").notNull(),
+    amountMinor: amount("amount_minor").notNull(),
     note: text("note"),
   },
   (t) => [
@@ -397,7 +401,7 @@ export const transactionSplits = sqliteTable(
   ],
 );
 
-export const transfers = sqliteTable(
+export const transfers = pgTable(
   "transfers",
   {
     id: text("id").primaryKey(),
@@ -410,12 +414,12 @@ export const transfers = sqliteTable(
     toAccountId: text("to_account_id")
       .notNull()
       .references(() => accounts.id, { onDelete: "restrict" }),
-    amountMinor: integer("amount_minor").notNull(),
+    amountMinor: amount("amount_minor").notNull(),
     fromCurrency: text("from_currency").notNull(),
-    toAmountMinor: integer("to_amount_minor").notNull(),
+    toAmountMinor: amount("to_amount_minor").notNull(),
     toCurrency: text("to_currency").notNull(),
-    fxRateMicro: integer("fx_rate_micro").notNull().default(1_000_000),
-    feeMinor: integer("fee_minor").notNull().default(0),
+    fxRateMicro: amount("fx_rate_micro").notNull().default(1_000_000),
+    feeMinor: amount("fee_minor").notNull().default(0),
     occurredOn: text("occurred_on").notNull(),
     journalEntryId: text("journal_entry_id").references(() => journalEntries.id, {
       onDelete: "restrict",
@@ -435,7 +439,7 @@ export const transfers = sqliteTable(
 /* Budgets, goals, bills, subscriptions, debts                                 */
 /* -------------------------------------------------------------------------- */
 
-export const budgets = sqliteTable(
+export const budgets = pgTable(
   "budgets",
   {
     id: text("id").primaryKey(),
@@ -447,8 +451,8 @@ export const budgets = sqliteTable(
     startDate: text("start_date").notNull(),
     endDate: text("end_date").notNull(),
     currency: text("currency").notNull(),
-    rollover: integer("rollover", { mode: "boolean" }).notNull().default(false),
-    totalLimitMinor: integer("total_limit_minor"),
+    rollover: boolean("rollover").notNull().default(false),
+    totalLimitMinor: amount("total_limit_minor"),
     archivedAt: ts("archived_at"),
     createdAt: ts("created_at").notNull(),
     updatedAt: ts("updated_at").notNull(),
@@ -463,7 +467,7 @@ export const budgets = sqliteTable(
   ],
 );
 
-export const budgetAllocations = sqliteTable(
+export const budgetAllocations = pgTable(
   "budget_allocations",
   {
     id: text("id").primaryKey(),
@@ -473,8 +477,8 @@ export const budgetAllocations = sqliteTable(
     categoryId: text("category_id")
       .notNull()
       .references(() => categories.id, { onDelete: "restrict" }),
-    allocatedMinor: integer("allocated_minor").notNull(),
-    rolloverMinor: integer("rollover_minor").notNull().default(0),
+    allocatedMinor: amount("allocated_minor").notNull(),
+    rolloverMinor: amount("rollover_minor").notNull().default(0),
   },
   (t) => [
     uniqueIndex("budget_allocations_budget_category_uq").on(t.budgetId, t.categoryId),
@@ -482,7 +486,7 @@ export const budgetAllocations = sqliteTable(
   ],
 );
 
-export const savingsGoals = sqliteTable(
+export const savingsGoals = pgTable(
   "savings_goals",
   {
     id: text("id").primaryKey(),
@@ -491,7 +495,7 @@ export const savingsGoals = sqliteTable(
       .references(() => users.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     note: text("note"),
-    targetMinor: integer("target_minor").notNull(),
+    targetMinor: amount("target_minor").notNull(),
     currency: text("currency").notNull(),
     targetDate: text("target_date"),
     linkedAccountId: text("linked_account_id").references(() => accounts.id, {
@@ -513,7 +517,7 @@ export const savingsGoals = sqliteTable(
   ],
 );
 
-export const goalContributions = sqliteTable(
+export const goalContributions = pgTable(
   "goal_contributions",
   {
     id: text("id").primaryKey(),
@@ -523,7 +527,7 @@ export const goalContributions = sqliteTable(
     userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    amountMinor: integer("amount_minor").notNull(),
+    amountMinor: amount("amount_minor").notNull(),
     direction: text("direction").notNull().default("contribute"), // contribute | withdraw
     occurredOn: text("occurred_on").notNull(),
     accountId: text("account_id").references(() => accounts.id, {
@@ -545,7 +549,7 @@ export const goalContributions = sqliteTable(
   ],
 );
 
-export const bills = sqliteTable(
+export const bills = pgTable(
   "bills",
   {
     id: text("id").primaryKey(),
@@ -554,7 +558,7 @@ export const bills = sqliteTable(
       .references(() => users.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     payee: text("payee"),
-    amountMinor: integer("amount_minor").notNull(),
+    amountMinor: amount("amount_minor").notNull(),
     currency: text("currency").notNull(),
     dueDate: text("due_date").notNull(),
     recurrence: text("recurrence").notNull().default("none"),
@@ -585,7 +589,7 @@ export const bills = sqliteTable(
   ],
 );
 
-export const subscriptions = sqliteTable(
+export const subscriptions = pgTable(
   "subscriptions",
   {
     id: text("id").primaryKey(),
@@ -594,7 +598,7 @@ export const subscriptions = sqliteTable(
       .references(() => users.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     provider: text("provider"),
-    amountMinor: integer("amount_minor").notNull(),
+    amountMinor: amount("amount_minor").notNull(),
     currency: text("currency").notNull(),
     interval: text("interval").notNull().default("monthly"), // weekly|monthly|quarterly|yearly
     nextPaymentDate: text("next_payment_date").notNull(),
@@ -625,7 +629,7 @@ export const subscriptions = sqliteTable(
   ],
 );
 
-export const debts = sqliteTable(
+export const debts = pgTable(
   "debts",
   {
     id: text("id").primaryKey(),
@@ -635,13 +639,13 @@ export const debts = sqliteTable(
     name: text("name").notNull(),
     lender: text("lender"),
     kind: text("kind").notNull().default("loan"), // loan | credit_card | other
-    principalMinor: integer("principal_minor").notNull(),
-    outstandingMinor: integer("outstanding_minor").notNull(),
+    principalMinor: amount("principal_minor").notNull(),
+    outstandingMinor: amount("outstanding_minor").notNull(),
     interestRateBps: integer("interest_rate_bps").notNull().default(0),
     currency: text("currency").notNull(),
     startDate: text("start_date").notNull(),
     termMonths: integer("term_months"),
-    minimumPaymentMinor: integer("minimum_payment_minor").notNull().default(0),
+    minimumPaymentMinor: amount("minimum_payment_minor").notNull().default(0),
     paymentDay: integer("payment_day").notNull().default(1),
     linkedAccountId: text("linked_account_id").references(() => accounts.id, {
       onDelete: "set null",
@@ -666,7 +670,7 @@ export const debts = sqliteTable(
   ],
 );
 
-export const loanPayments = sqliteTable(
+export const loanPayments = pgTable(
   "loan_payments",
   {
     id: text("id").primaryKey(),
@@ -677,9 +681,9 @@ export const loanPayments = sqliteTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     paidOn: text("paid_on").notNull(),
-    amountMinor: integer("amount_minor").notNull(),
-    principalMinor: integer("principal_minor").notNull(),
-    interestMinor: integer("interest_minor").notNull(),
+    amountMinor: amount("amount_minor").notNull(),
+    principalMinor: amount("principal_minor").notNull(),
+    interestMinor: amount("interest_minor").notNull(),
     transactionId: text("transaction_id").references(() => transactions.id, {
       onDelete: "set null",
     }),
@@ -700,7 +704,7 @@ export const loanPayments = sqliteTable(
 /* Documents, notifications, jobs, audit                                       */
 /* -------------------------------------------------------------------------- */
 
-export const attachments = sqliteTable(
+export const attachments = pgTable(
   "attachments",
   {
     id: text("id").primaryKey(),
@@ -724,7 +728,7 @@ export const attachments = sqliteTable(
   ],
 );
 
-export const notifications = sqliteTable(
+export const notifications = pgTable(
   "notifications",
   {
     id: text("id").primaryKey(),
@@ -745,7 +749,7 @@ export const notifications = sqliteTable(
   ],
 );
 
-export const importJobs = sqliteTable(
+export const importJobs = pgTable(
   "import_jobs",
   {
     id: text("id").primaryKey(),
@@ -772,7 +776,7 @@ export const importJobs = sqliteTable(
   ],
 );
 
-export const exportJobs = sqliteTable(
+export const exportJobs = pgTable(
   "export_jobs",
   {
     id: text("id").primaryKey(),
@@ -787,7 +791,7 @@ export const exportJobs = sqliteTable(
   (t) => [index("export_jobs_user_idx").on(t.userId, t.createdAt)],
 );
 
-export const auditLogs = sqliteTable(
+export const auditLogs = pgTable(
   "audit_logs",
   {
     id: text("id").primaryKey(),

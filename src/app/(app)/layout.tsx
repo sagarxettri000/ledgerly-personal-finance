@@ -7,9 +7,12 @@ import { ServiceWorkerRegister } from "@/components/service-worker";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireUser();
-  const db = getDb();
-  const profile = getProfile(db, user.userId);
-  const { unread } = listNotifications(db, user.userId, 1);
+  const db = await getDb();
+  const [profile, notificationSummary] = await Promise.all([
+    getProfile(db, user.userId),
+    listNotifications(db, user.userId, 1),
+  ]);
+  const { unread } = notificationSummary;
 
   return (
     <div className="min-h-dvh bg-canvas pb-24 lg:pb-10">

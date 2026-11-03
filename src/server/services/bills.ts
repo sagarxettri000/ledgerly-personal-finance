@@ -45,7 +45,7 @@ function nextDueDate(from: string, recurrence: BillRecurrence): string {
   }
 }
 
-export function createBill(
+export async function createBill(
   db: AppDatabase,
   input: {
     userId: string;
@@ -60,7 +60,7 @@ export function createBill(
     reminderDaysBefore?: number;
     notes?: string | null;
   },
-): string {
+): Promise<string> {
   const name = input.name.trim();
   if (!name) throw new MoneyError("Name the bill");
   if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0) {
@@ -72,19 +72,19 @@ export function createBill(
   }
 
   if (input.accountId) {
-    const account = db
+    const [account] = await db
       .select({ id: accounts.id, currency: accounts.currency })
       .from(accounts)
       .where(and(eq(accounts.id, input.accountId), eq(accounts.userId, input.userId)))
-      .get();
+      .limit(1);
     if (!account) throw new MoneyError("Account not found");
   }
   if (input.categoryId) {
-    const category = db
+    const [category] = await db
       .select({ id: categories.id, kind: categories.kind })
       .from(categories)
       .where(and(eq(categories.id, input.categoryId), eq(categories.userId, input.userId)))
-      .get();
+      .limit(1);
     if (!category) throw new MoneyError("Category not found");
     if (category.kind !== "expense") {
       throw new MoneyError("Bills must use an expense category");
@@ -93,30 +93,32 @@ export function createBill(
 
   const id = randomUUID();
   const now = Date.now();
-  db.insert(bills)
-    .values({
-      id,
-      userId: input.userId,
-      name,
-      payee: input.payee?.trim() || null,
-      amountMinor: input.amountMinor,
-      currency: input.currency,
-      dueDate: input.dueDate,
-      recurrence: input.recurrence,
-      accountId: input.accountId ?? null,
-      categoryId: input.categoryId ?? null,
-      status: "upcoming",
-      reminderDaysBefore: input.reminderDaysBefore ?? 3,
-      notes: input.notes?.trim() || null,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .run();
+  await db.insert(bills).values({
+    id,
+    userId: input.userId,
+    name,
+    payee: input.payee?.trim() || null,
+    amountMinor: input.amountMinor,
+    currency: input.currency,
+    dueDate: input.dueDate,
+    recurrence: input.recurrence,
+    accountId: input.accountId ?? null,
+    categoryId: input.categoryId ?? null,
+    status: "upcoming",
+    reminderDaysBefore: input.reminderDaysBefore ?? 3,
+    notes: input.notes?.trim() || null,
+    createdAt: now,
+    updatedAt: now,
+  });
   return id;
 }
 
-export function listBills(db: AppDatabase, userId: string, today: string): BillRow[] {
-  const rows = db
+export async function listBills(
+  db: AppDatabase,
+  userId: string,
+  today: string,
+): Promise<BillRow[]> {
+  const rows = await db
     .select({
       id: bills.id,
       name: bills.name,
@@ -140,8 +142,7 @@ export function listBills(db: AppDatabase, userId: string, today: string): BillR
     .leftJoin(accounts, eq(accounts.id, bills.accountId))
     .leftJoin(categories, eq(categories.id, bills.categoryId))
     .where(eq(bills.userId, userId))
-    .orderBy(asc(bills.dueDate))
-    .all();
+    .orderBy(asc(bills.dueDate));
 
   return rows.map((row) => {
     const daysUntilDue = Math.round(
@@ -187,23 +188,23 @@ export interface PayBillInput {
  * Paying a bill records a real expense in the ledger, then either closes the
  * bill (one-off) or creates the next occurrence (recurring).
  */
-export function payBill(
+export async function payBill(
   db: AppDatabase,
   input: PayBillInput,
-): { transactionId: string; nextBillId: string | null } {
-  const bill = db
+): Promise<{ transactionId: string; nextBillId: string | null }> {
+  const [bill] = await db
     .select()
     .from(bills)
     .where(and(eq(bills.id, input.billId), eq(bills.userId, input.userId)))
-    .get();
+    .limit(1);
   if (!bill) throw new MoneyError("Bill not found");
   if (bill.status === "paid") throw new MoneyError("This bill is already paid");
 
-  const account = db
+  const [account] = await db
     .select({ id: accounts.id, currency: accounts.currency })
     .from(accounts)
     .where(and(eq(accounts.id, input.accountId), eq(accounts.userId, input.userId)))
-    .get();
+    .limit(1);
   if (!account) throw new MoneyError("Account not found");
   if (account.currency !== bill.currency) {
     throw new MoneyError(
@@ -216,7 +217,7 @@ export function payBill(
 
   let categoryId = bill.categoryId;
   if (!categoryId) {
-    const fallback = db
+    const [fallback] = await db
       .select({ id: categories.id })
       .from(categories)
       .where(
@@ -226,14 +227,14 @@ export function payBill(
           sql`lower(${categories.name}) = 'bills & subscriptions'`,
         ),
       )
-      .get();
+      .limit(1);
     if (!fallback) throw new MoneyError("Choose a category for this bill first");
     categoryId = fallback.id;
   }
 
-  return db.transaction((tx) => {
-    const dbx = tx as AppDatabase;
-    const result = createTransaction(dbx, {
+  return db.transaction(async (tx) => {
+    const dbx = tx as unknown as AppDatabase;
+    const result = await createTransaction(dbx, {
       userId: input.userId,
       type: "expense",
       occurredOn: input.occurredOn,
@@ -246,56 +247,42 @@ export function payBill(
     });
 
     let nextBillId: string | null = null;
+    await dbx
+      .update(bills)
+      .set({
+        status: "paid",
+        paidAt: Date.now(),
+        paidTransactionId: result.transactionId,
+        updatedAt: Date.now(),
+      })
+      .where(eq(bills.id, bill.id));
 
-    if (bill.recurrence === "none") {
-      dbx.update(bills)
-        .set({
-          status: "paid",
-          paidAt: Date.now(),
-          paidTransactionId: result.transactionId,
-          updatedAt: Date.now(),
-        })
-        .where(eq(bills.id, bill.id))
-        .run();
-    } else {
-      // Close this occurrence and schedule the next one, keeping history.
-      dbx.update(bills)
-        .set({
-          status: "paid",
-          paidAt: Date.now(),
-          paidTransactionId: result.transactionId,
-          updatedAt: Date.now(),
-        })
-        .where(eq(bills.id, bill.id))
-        .run();
-
+    if (bill.recurrence !== "none") {
       nextBillId = randomUUID();
-      dbx.insert(bills)
-        .values({
-          id: nextBillId,
-          userId: input.userId,
-          name: bill.name,
-          payee: bill.payee,
-          amountMinor: bill.amountMinor,
-          currency: bill.currency,
-          dueDate: nextDueDate(bill.dueDate, bill.recurrence as BillRecurrence),
-          recurrence: bill.recurrence,
-          accountId: bill.accountId,
-          categoryId: bill.categoryId,
-          status: "upcoming",
-          reminderDaysBefore: bill.reminderDaysBefore,
-          notes: bill.notes,
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
-        })
-        .run();
+      await dbx.insert(bills).values({
+        id: nextBillId,
+        userId: input.userId,
+        name: bill.name,
+        payee: bill.payee,
+        amountMinor: bill.amountMinor,
+        currency: bill.currency,
+        dueDate: nextDueDate(bill.dueDate, bill.recurrence as BillRecurrence),
+        recurrence: bill.recurrence,
+        accountId: bill.accountId,
+        categoryId: bill.categoryId,
+        status: "upcoming",
+        reminderDaysBefore: bill.reminderDaysBefore,
+        notes: bill.notes,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
     }
 
     return { transactionId: result.transactionId, nextBillId };
   });
 }
 
-export function updateBill(
+export async function updateBill(
   db: AppDatabase,
   input: {
     userId: string;
@@ -308,12 +295,12 @@ export function updateBill(
     accountId?: string | null;
     categoryId?: string | null;
   },
-): void {
-  const owned = db
+): Promise<void> {
+  const [owned] = await db
     .select({ id: bills.id, status: bills.status })
     .from(bills)
     .where(and(eq(bills.id, input.billId), eq(bills.userId, input.userId)))
-    .get();
+    .limit(1);
   if (!owned) throw new MoneyError("Bill not found");
   if (owned.status === "paid") throw new MoneyError("Paid bills cannot be edited");
 
@@ -327,26 +314,27 @@ export function updateBill(
     throw new MoneyError("Choose a valid recurrence");
   }
   if (input.accountId) {
-    const account = db
+    const [account] = await db
       .select({ id: accounts.id })
       .from(accounts)
       .where(and(eq(accounts.id, input.accountId), eq(accounts.userId, input.userId)))
-      .get();
+      .limit(1);
     if (!account) throw new MoneyError("Account not found");
   }
   if (input.categoryId) {
-    const category = db
+    const [category] = await db
       .select({ id: categories.id, kind: categories.kind })
       .from(categories)
       .where(and(eq(categories.id, input.categoryId), eq(categories.userId, input.userId)))
-      .get();
+      .limit(1);
     if (!category) throw new MoneyError("Category not found");
     if (category.kind !== "expense") {
       throw new MoneyError("Bills must use an expense category");
     }
   }
 
-  db.update(bills)
+  await db
+    .update(bills)
     .set({
       name,
       payee: input.payee?.trim() || null,
@@ -357,19 +345,21 @@ export function updateBill(
       categoryId: input.categoryId ?? null,
       updatedAt: Date.now(),
     })
-    .where(eq(bills.id, input.billId))
-    .run();
+    .where(eq(bills.id, input.billId));
 }
 
-export function deleteBill(db: AppDatabase, input: { userId: string; billId: string }): void {
-  const owned = db
+export async function deleteBill(
+  db: AppDatabase,
+  input: { userId: string; billId: string },
+): Promise<void> {
+  const [owned] = await db
     .select({ id: bills.id, paidTransactionId: bills.paidTransactionId })
     .from(bills)
     .where(and(eq(bills.id, input.billId), eq(bills.userId, input.userId)))
-    .get();
+    .limit(1);
   if (!owned) throw new MoneyError("Bill not found");
   if (owned.paidTransactionId) {
     throw new MoneyError("Paid bills are part of your history and can't be deleted");
   }
-  db.delete(bills).where(eq(bills.id, input.billId)).run();
+  await db.delete(bills).where(eq(bills.id, input.billId));
 }

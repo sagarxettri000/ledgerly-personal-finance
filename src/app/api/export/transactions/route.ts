@@ -11,7 +11,7 @@ export async function GET(): Promise<Response> {
     return new Response("Unauthorized", { status: 401, headers: { "Cache-Control": "no-store" } });
   }
 
-  const { csv, count } = exportTransactionsCsv(getDb(), user.userId);
+  const { csv, count } = await exportTransactionsCsv(await getDb(), user.userId);
   const filename = `ledgerly-transactions-${todayIn(user.timezone)}.csv`;
 
   return new Response(csv, {

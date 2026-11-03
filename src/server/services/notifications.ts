@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
+import { queryOne } from "@/server/db/client";
 import { notifications, userPreferences } from "@/server/db/schema";
 import { daysBetween } from "@/lib/dates";
 import { listBills } from "./bills";
@@ -18,7 +19,7 @@ export interface NotificationRow {
   createdAt: number;
 }
 
-function insertIfNew(
+async function insertIfNew(
   db: AppDatabase,
   input: {
     userId: string;
@@ -28,8 +29,9 @@ function insertIfNew(
     href: string;
     dedupeKey: string;
   },
-): void {
-  db.insert(notifications)
+): Promise<void> {
+  await db
+    .insert(notifications)
     .values({
       id: randomUUID(),
       userId: input.userId,
@@ -40,8 +42,7 @@ function insertIfNew(
       dedupeKey: input.dedupeKey,
       createdAt: Date.now(),
     })
-    .onConflictDoNothing()
-    .run();
+    .onConflictDoNothing();
 }
 
 /**
@@ -50,25 +51,25 @@ function insertIfNew(
  * background worker. A production deployment can call the same function from a
  * cron job without changing the logic.
  */
-export function syncNotifications(
+export async function syncNotifications(
   db: AppDatabase,
   userId: string,
   today: string,
   baseCurrency: string,
-): void {
-  const prefs = db
+): Promise<void> {
+  const [prefs] = await db
     .select()
     .from(userPreferences)
     .where(eq(userPreferences.userId, userId))
-    .get();
+    .limit(1);
 
-  const bills = listBills(db, userId, today);
+  const bills = await listBills(db, userId, today);
   if (prefs?.notifyBills !== false) {
     for (const bill of bills) {
       if (bill.status === "paid") continue;
       const days = daysBetween(today, bill.dueDate);
       if (days < 0) {
-        insertIfNew(db, {
+        await insertIfNew(db, {
           userId,
           type: "bill_overdue",
           title: `${bill.name} is overdue`,
@@ -77,7 +78,7 @@ export function syncNotifications(
           dedupeKey: `bill-overdue:${bill.id}:${bill.dueDate}`,
         });
       } else if (days <= bill.reminderDaysBefore) {
-        insertIfNew(db, {
+        await insertIfNew(db, {
           userId,
           type: "bill_due",
           title: `${bill.name} is due soon`,
@@ -90,10 +91,10 @@ export function syncNotifications(
   }
 
   if (prefs?.notifyBudgets !== false) {
-    for (const budget of listBudgets(db, userId, today)) {
+    for (const budget of await listBudgets(db, userId, today)) {
       if (today < budget.startDate || today > budget.endDate) continue;
       if (budget.percentUsed >= 100) {
-        insertIfNew(db, {
+        await insertIfNew(db, {
           userId,
           type: "budget_over",
           title: `${budget.name} is over budget`,
@@ -102,7 +103,7 @@ export function syncNotifications(
           dedupeKey: `budget-over:${budget.id}:${budget.startDate}`,
         });
       } else if (budget.percentUsed >= 80) {
-        insertIfNew(db, {
+        await insertIfNew(db, {
           userId,
           type: "budget_warning",
           title: `${budget.name} is nearly used up`,
@@ -115,9 +116,9 @@ export function syncNotifications(
   }
 
   if (prefs?.notifyGoals !== false) {
-    for (const goal of listGoals(db, userId, today)) {
+    for (const goal of await listGoals(db, userId, today)) {
       if (goal.status === "achieved") {
-        insertIfNew(db, {
+        await insertIfNew(db, {
           userId,
           type: "goal_achieved",
           title: `${goal.name} reached`,
@@ -130,12 +131,12 @@ export function syncNotifications(
   }
 }
 
-export function listNotifications(
+export async function listNotifications(
   db: AppDatabase,
   userId: string,
   limit = 20,
-): { rows: NotificationRow[]; unread: number } {
-  const rows = db
+): Promise<{ rows: NotificationRow[]; unread: number }> {
+  const rows = await db
     .select({
       id: notifications.id,
       type: notifications.type,
@@ -148,46 +149,53 @@ export function listNotifications(
     .from(notifications)
     .where(eq(notifications.userId, userId))
     .orderBy(desc(notifications.createdAt))
-    .limit(limit)
-    .all();
+    .limit(limit);
 
-  const unread = db
-    .select({ id: notifications.id })
-    .from(notifications)
-    .where(and(eq(notifications.userId, userId), isNull(notifications.readAt)))
-    .all().length;
+  const unread = await queryOne<{ n: number }>(
+    db,
+    sql`select count(*)::int as n from notifications
+        where user_id = ${userId} and read_at is null`,
+  );
 
-  return { rows, unread };
+  return { rows, unread: Number(unread?.n ?? 0) };
 }
 
-export function markAllNotificationsRead(db: AppDatabase, userId: string): void {
-  db.update(notifications)
+export async function markAllNotificationsRead(
+  db: AppDatabase,
+  userId: string,
+): Promise<void> {
+  await db
+    .update(notifications)
     .set({ readAt: Date.now() })
-    .where(and(eq(notifications.userId, userId), isNull(notifications.readAt)))
-    .run();
+    .where(and(eq(notifications.userId, userId), isNull(notifications.readAt)));
 }
 
-export function markNotificationRead(
+export async function markNotificationRead(
   db: AppDatabase,
   userId: string,
   notificationId: string,
-): void {
-  db.update(notifications)
+): Promise<void> {
+  await db
+    .update(notifications)
     .set({ readAt: Date.now() })
-    .where(and(eq(notifications.id, notificationId), eq(notifications.userId, userId)))
-    .run();
+    .where(and(eq(notifications.id, notificationId), eq(notifications.userId, userId)));
 }
 
-export function updateNotificationPreferences(
+export async function updateNotificationPreferences(
   db: AppDatabase,
   userId: string,
-  input: { notifyBills: boolean; notifyBudgets: boolean; notifyGoals: boolean; notifySecurity: boolean },
-): void {
-  db.insert(userPreferences)
+  input: {
+    notifyBills: boolean;
+    notifyBudgets: boolean;
+    notifyGoals: boolean;
+    notifySecurity: boolean;
+  },
+): Promise<void> {
+  await db
+    .insert(userPreferences)
     .values({ userId, ...input, updatedAt: Date.now() })
     .onConflictDoUpdate({
       target: userPreferences.userId,
       set: { ...input, updatedAt: Date.now() },
-    })
-    .run();
+    });
 }

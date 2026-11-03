@@ -125,7 +125,7 @@ export interface DebtRow {
   }>;
 }
 
-export function createDebt(
+export async function createDebt(
   db: AppDatabase,
   input: {
     userId: string;
@@ -141,7 +141,7 @@ export function createDebt(
     paymentDay?: number;
     notes?: string | null;
   },
-): string {
+): Promise<string> {
   if (!input.name.trim()) throw new MoneyError("Name the debt");
   if (!Number.isSafeInteger(input.principalMinor) || input.principalMinor <= 0) {
     throw new MoneyError("Principal must be above zero");
@@ -156,36 +156,37 @@ export function createDebt(
 
   const id = randomUUID();
   const now = Date.now();
-  db.insert(debts)
-    .values({
-      id,
-      userId: input.userId,
-      name: input.name.trim(),
-      lender: input.lender?.trim() || null,
-      kind: input.kind,
-      principalMinor: input.principalMinor,
-      outstandingMinor: input.outstandingMinor,
-      interestRateBps: input.interestRateBps,
-      currency: getBaseCurrency(db, input.userId),
-      startDate: input.startDate,
-      termMonths: input.termMonths ?? null,
-      minimumPaymentMinor: input.minimumPaymentMinor ?? 0,
-      paymentDay: input.paymentDay ?? 1,
-      notes: input.notes?.trim() || null,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .run();
+  await db.insert(debts).values({
+    id,
+    userId: input.userId,
+    name: input.name.trim(),
+    lender: input.lender?.trim() || null,
+    kind: input.kind,
+    principalMinor: input.principalMinor,
+    outstandingMinor: input.outstandingMinor,
+    interestRateBps: input.interestRateBps,
+    currency: await getBaseCurrency(db, input.userId),
+    startDate: input.startDate,
+    termMonths: input.termMonths ?? null,
+    minimumPaymentMinor: input.minimumPaymentMinor ?? 0,
+    paymentDay: input.paymentDay ?? 1,
+    notes: input.notes?.trim() || null,
+    createdAt: now,
+    updatedAt: now,
+  });
   return id;
 }
 
-export function listDebts(db: AppDatabase, userId: string): DebtRow[] {
-  const rows = db.select().from(debts).where(eq(debts.userId, userId)).orderBy(asc(debts.createdAt)).all();
-  const payments = db
+export async function listDebts(db: AppDatabase, userId: string): Promise<DebtRow[]> {
+  const rows = await db
+    .select()
+    .from(debts)
+    .where(eq(debts.userId, userId))
+    .orderBy(asc(debts.createdAt));
+  const payments = await db
     .select()
     .from(loanPayments)
-    .where(eq(loanPayments.userId, userId))
-    .all();
+    .where(eq(loanPayments.userId, userId));
 
   return rows.map((debt) => {
     const actual = payments
@@ -195,14 +196,19 @@ export function listDebts(db: AppDatabase, userId: string): DebtRow[] {
     const monthlyPayment =
       debt.minimumPaymentMinor > 0
         ? debt.minimumPaymentMinor
-        : Math.round((debt.outstandingMinor * (debt.interestRateBps / 10_000)) / 12 + debt.outstandingMinor / Math.max(1, debt.termMonths ?? 60));
+        : Math.round(
+            (debt.outstandingMinor * (debt.interestRateBps / 10_000)) / 12 +
+              debt.outstandingMinor / Math.max(1, debt.termMonths ?? 60),
+          );
 
     return {
       ...debt,
       kind: debt.kind as DebtRow["kind"],
       paidMinor,
       progressPercent:
-        debt.principalMinor > 0 ? ((debt.principalMinor - debt.outstandingMinor) / debt.principalMinor) * 100 : 0,
+        debt.principalMinor > 0
+          ? ((debt.principalMinor - debt.outstandingMinor) / debt.principalMinor) * 100
+          : 0,
       projected: amortize({
         outstandingMinor: debt.outstandingMinor,
         annualRateBps: debt.interestRateBps,
@@ -221,7 +227,7 @@ export function listDebts(db: AppDatabase, userId: string): DebtRow[] {
   });
 }
 
-export function recordDebtPayment(
+export async function recordDebtPayment(
   db: AppDatabase,
   input: {
     userId: string;
@@ -230,17 +236,17 @@ export function recordDebtPayment(
     paidOn: string;
     note?: string | null;
   },
-): { principalMinor: number; interestMinor: number } {
+): Promise<{ principalMinor: number; interestMinor: number }> {
   if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0) {
     throw new MoneyError("Enter a payment above zero");
   }
   if (!isIsoDate(input.paidOn)) throw new MoneyError("Choose a valid payment date");
 
-  const debt = db
+  const [debt] = await db
     .select()
     .from(debts)
     .where(and(eq(debts.id, input.debtId), eq(debts.userId, input.userId)))
-    .get();
+    .limit(1);
   if (!debt) throw new MoneyError("Debt not found");
   if (debt.outstandingMinor <= 0) throw new MoneyError("This debt is already paid off");
 
@@ -256,49 +262,49 @@ export function recordDebtPayment(
     );
   }
 
-  db.transaction((tx) => {
-    const dbx = tx as AppDatabase;
-    dbx.insert(loanPayments)
-      .values({
-        id: randomUUID(),
-        debtId: debt.id,
-        userId: input.userId,
-        paidOn: input.paidOn,
-        amountMinor: interestMinor + principalMinor,
-        principalMinor,
-        interestMinor,
-        note: input.note?.trim() || null,
-        createdAt: Date.now(),
-      })
-      .run();
-    dbx.update(debts)
+  await db.transaction(async (tx) => {
+    const dbx = tx as unknown as AppDatabase;
+    await dbx.insert(loanPayments).values({
+      id: randomUUID(),
+      debtId: debt.id,
+      userId: input.userId,
+      paidOn: input.paidOn,
+      amountMinor: interestMinor + principalMinor,
+      principalMinor,
+      interestMinor,
+      note: input.note?.trim() || null,
+      createdAt: Date.now(),
+    });
+    await dbx
+      .update(debts)
       .set({
         outstandingMinor: debt.outstandingMinor - principalMinor,
         updatedAt: Date.now(),
       })
-      .where(eq(debts.id, debt.id))
-      .run();
+      .where(eq(debts.id, debt.id));
   });
 
   return { principalMinor, interestMinor };
 }
 
-export function deleteDebt(db: AppDatabase, input: { userId: string; debtId: string }): void {
-  const owned = db
+export async function deleteDebt(
+  db: AppDatabase,
+  input: { userId: string; debtId: string },
+): Promise<void> {
+  const [owned] = await db
     .select({ id: debts.id })
     .from(debts)
     .where(and(eq(debts.id, input.debtId), eq(debts.userId, input.userId)))
-    .get();
+    .limit(1);
   if (!owned) throw new MoneyError("Debt not found");
-  const payments = db
+  const payments = await db
     .select({ id: loanPayments.id })
     .from(loanPayments)
-    .where(eq(loanPayments.debtId, input.debtId))
-    .all();
+    .where(eq(loanPayments.debtId, input.debtId));
   if (payments.length > 0) {
     throw new MoneyError("Debts with payment history can't be deleted");
   }
-  db.delete(debts).where(eq(debts.id, input.debtId)).run();
+  await db.delete(debts).where(eq(debts.id, input.debtId));
 }
 
 export function debtSummary(rows: DebtRow[]): {

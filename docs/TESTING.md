@@ -10,9 +10,10 @@ npm run lint          # ESLint, Next core-web-vitals + TypeScript
 npm run build         # production compile
 ```
 
-The suite runs against a **real migrated database** (in-memory SQLite). `tests/helpers.ts` applies
-`drizzle/` migrations, seeds currencies and account types, and creates two independent users. No
-service is mocked, so constraints, transactions and SQL are exercised for real.
+The suite runs against a **real migrated PostgreSQL database** (in-memory PGlite).
+`tests/helpers.ts` applies `drizzle/` migrations, seeds currencies and account types, and creates
+two independent users. No service is mocked, so constraints, transactions and SQL are exercised
+for real.
 
 ### What is covered (`tests/ledger.test.ts`)
 
@@ -50,8 +51,8 @@ service is mocked, so constraints, transactions and SQL are exercised for real.
 
 ### Test database
 
-Every suite uses the real migrations and reference seed in an in-memory SQLite database. Services are
-not mocked, so SQL, constraints, foreign keys and transactions are exercised for real.
+Every suite uses the real migrations and reference seed in an in-memory PGlite database. Services
+are not mocked, so SQL, constraints, foreign keys and transactions are exercised for real.
 
 ### Money primitives (`tests/money.test.ts`)
 
@@ -129,17 +130,21 @@ Screenshots and console output from these runs are the evidence used in the deli
   reports no serious/critical violations. This is not a manual screen-reader session or a full-route
   audit; WCAG conformance is **not** claimed.
 - **Backup restore drill:** documented, not executed.
-- **PostgreSQL:** not available on this machine, so the port has not been tested.
+- **Managed PostgreSQL:** not provisioned in this environment; the PostgreSQL schema and behavior
+  are exercised with PGlite.
 
 ## Adding tests
 
 ```ts
 import { createTestContext } from "./helpers";
 
-it("does the thing", () => {
-  const ctx = createTestContext();       // isolated DB + two users
-  // ... create accounts/transactions through services
-  ctx.close();
+it("does the thing", async () => {
+  const ctx = await createTestContext();
+  try {
+    // ... create accounts/transactions through services
+  } finally {
+    await ctx.close();
+  }
 });
 ```
 

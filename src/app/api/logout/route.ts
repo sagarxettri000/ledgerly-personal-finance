@@ -28,11 +28,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;
   if (token) {
-    getDb()
+    await (await getDb())
       .update(sessions)
       .set({ revokedAt: Date.now() })
       .where(eq(sessions.tokenHash, hashToken(token)))
-      .run();
   }
 
   const response = NextResponse.redirect(new URL("/login", request.url), { status: 303 });

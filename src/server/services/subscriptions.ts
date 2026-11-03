@@ -65,7 +65,7 @@ export function advanceInterval(date: string, interval: BillingInterval): string
   }
 }
 
-export function createSubscription(
+export async function createSubscription(
   db: AppDatabase,
   input: {
     userId: string;
@@ -80,7 +80,7 @@ export function createSubscription(
     startedOn?: string | null;
     notes?: string | null;
   },
-): string {
+): Promise<string> {
   if (!input.name.trim()) throw new MoneyError("Name the subscription");
   if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0) {
     throw new MoneyError("Enter an amount above zero");
@@ -91,55 +91,53 @@ export function createSubscription(
   }
   if (!isCurrencyCode(input.currency)) throw new MoneyError("Unsupported currency");
   if (input.categoryId) {
-    const category = db
+    const [category] = await db
       .select({ id: categories.id, kind: categories.kind })
       .from(categories)
       .where(and(eq(categories.id, input.categoryId), eq(categories.userId, input.userId)))
-      .get();
+      .limit(1);
     if (!category) throw new MoneyError("Category not found");
     if (category.kind !== "expense") {
       throw new MoneyError("Subscriptions must use an expense category");
     }
   }
   if (input.accountId) {
-    const account = db
+    const [account] = await db
       .select({ id: accounts.id })
       .from(accounts)
       .where(and(eq(accounts.id, input.accountId), eq(accounts.userId, input.userId)))
-      .get();
+      .limit(1);
     if (!account) throw new MoneyError("Account not found");
   }
 
   const id = randomUUID();
   const now = Date.now();
-  db.insert(subscriptions)
-    .values({
-      id,
-      userId: input.userId,
-      name: input.name.trim(),
-      provider: input.provider?.trim() || null,
-      amountMinor: input.amountMinor,
-      currency: input.currency,
-      interval: input.interval,
-      nextPaymentDate: input.nextPaymentDate,
-      categoryId: input.categoryId ?? null,
-      accountId: input.accountId ?? null,
-      status: "active",
-      startedOn: input.startedOn ?? null,
-      notes: input.notes?.trim() || null,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .run();
+  await db.insert(subscriptions).values({
+    id,
+    userId: input.userId,
+    name: input.name.trim(),
+    provider: input.provider?.trim() || null,
+    amountMinor: input.amountMinor,
+    currency: input.currency,
+    interval: input.interval,
+    nextPaymentDate: input.nextPaymentDate,
+    categoryId: input.categoryId ?? null,
+    accountId: input.accountId ?? null,
+    status: "active",
+    startedOn: input.startedOn ?? null,
+    notes: input.notes?.trim() || null,
+    createdAt: now,
+    updatedAt: now,
+  });
   return id;
 }
 
-export function listSubscriptions(
+export async function listSubscriptions(
   db: AppDatabase,
   userId: string,
   today: string,
-): SubscriptionRow[] {
-  const rows = db
+): Promise<SubscriptionRow[]> {
+  const rows = await db
     .select({
       id: subscriptions.id,
       name: subscriptions.name,
@@ -158,8 +156,7 @@ export function listSubscriptions(
     .from(subscriptions)
     .leftJoin(categories, eq(categories.id, subscriptions.categoryId))
     .where(eq(subscriptions.userId, userId))
-    .orderBy(asc(subscriptions.name))
-    .all();
+    .orderBy(asc(subscriptions.name));
 
   return rows.map((row) => {
     const eqCost = equivalents(row.amountMinor, row.interval as BillingInterval);
@@ -177,7 +174,7 @@ export function listSubscriptions(
   });
 }
 
-export function setSubscriptionStatus(
+export async function setSubscriptionStatus(
   db: AppDatabase,
   input: {
     userId: string;
@@ -185,23 +182,26 @@ export function setSubscriptionStatus(
     status: "active" | "paused" | "cancelled";
     cancelledOn?: string | null;
   },
-): void {
-  const owned = db
+): Promise<void> {
+  const [owned] = await db
     .select({ id: subscriptions.id })
     .from(subscriptions)
     .where(
       and(eq(subscriptions.id, input.subscriptionId), eq(subscriptions.userId, input.userId)),
     )
-    .get();
+    .limit(1);
   if (!owned) throw new MoneyError("Subscription not found");
-  db.update(subscriptions)
+  await db
+    .update(subscriptions)
     .set({
       status: input.status,
-      cancelledOn: input.status === "cancelled" ? input.cancelledOn ?? new Date().toISOString().slice(0, 10) : null,
+      cancelledOn:
+        input.status === "cancelled"
+          ? input.cancelledOn ?? new Date().toISOString().slice(0, 10)
+          : null,
       updatedAt: Date.now(),
     })
-    .where(eq(subscriptions.id, input.subscriptionId))
-    .run();
+    .where(eq(subscriptions.id, input.subscriptionId));
 }
 
 export function subscriptionSummary(rows: SubscriptionRow[]): {

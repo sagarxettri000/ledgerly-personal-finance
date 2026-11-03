@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
-import type { AppDatabase } from "@/server/db/client";
+import { queryRows, type AppDatabase } from "@/server/db/client";
 import { categories, importJobs } from "@/server/db/schema";
 import { MoneyError, formatMoney, minorToDecimalString, parseAmountToMinor } from "@/lib/money";
 import { isIsoDate } from "@/lib/dates";
@@ -73,15 +73,16 @@ export function parseCsv(text: string): string[][] {
 /* Export                                                                      */
 /* -------------------------------------------------------------------------- */
 
-export function exportTransactionsCsv(
+export async function exportTransactionsCsv(
   db: AppDatabase,
   userId: string,
-): { csv: string; count: number } {
-  const rows = db.all<Record<string, string | number | null>>(
+): Promise<{ csv: string; count: number }> {
+  const rows = await queryRows<Record<string, string | number | null>>(
+    db,
     sql`select t.occurred_on as date, t.type, t.description, t.merchant,
-               t.amount_minor as amountMinor, t.currency, t.base_amount_minor as baseAmountMinor,
-               t.base_currency as baseCurrency, t.status,
-               coalesce(a.name, '') as account, coalesce(ca.name, '') as counterAccount,
+               t.amount_minor as "amountMinor", t.currency, t.base_amount_minor as "baseAmountMinor",
+               t.base_currency as "baseCurrency", t.status,
+               coalesce(a.name, '') as account, coalesce(ca.name, '') as "counterAccount",
                coalesce(c.name, '') as category, coalesce(t.notes, '') as notes
         from transactions t
         left join accounts a on a.id = t.account_id
@@ -126,7 +127,7 @@ export function exportTransactionsCsv(
     ]),
   ]);
 
-  db.insert(importJobs).values({
+  await db.insert(importJobs).values({
     id: randomUUID(),
     userId,
     filename: "transactions-export.csv",
@@ -134,7 +135,7 @@ export function exportTransactionsCsv(
     totalRows: rows.length,
     importedRows: rows.length,
     createdAt: Date.now(),
-  }).run();
+  });
 
   return { csv, count: rows.length };
 }
@@ -176,11 +177,11 @@ export interface ImportPreview {
   totalRows: number;
 }
 
-export function previewImport(
+export async function previewImport(
   db: AppDatabase,
   input: { userId: string; accountId: string; csvText: string },
-): ImportPreview {
-  const account = assertAccountOwned(db, input.userId, input.accountId);
+): Promise<ImportPreview> {
+  const account = await assertAccountOwned(db, input.userId, input.accountId);
   const table = parseCsv(input.csvText);
   if (table.length < 2) throw new MoneyError("This file needs a header row and at least one transaction");
 
@@ -196,16 +197,16 @@ export function previewImport(
     );
   }
 
-  const categoryRows = db
+  const categoryRows = await db
     .select({ id: categories.id, name: categories.name, kind: categories.kind })
     .from(categories)
-    .where(eq(categories.userId, input.userId))
-    .all();
+    .where(eq(categories.userId, input.userId));
   const categoryByName = new Map(
     categoryRows.map((row) => [`${row.kind}:${row.name.toLowerCase()}`, row.id]),
   );
 
-  const existing = db.all<{ occurred_on: string; description: string; amount_minor: number; type: string }>(
+  const existing = await queryRows<{ occurred_on: string; description: string; amount_minor: number; type: string }>(
+    db,
     sql`select occurred_on, description, amount_minor, type from transactions
         where user_id = ${input.userId} and account_id = ${input.accountId}`,
   );
@@ -299,7 +300,7 @@ export function previewImport(
   };
 }
 
-export function commitImport(
+export async function commitImport(
   db: AppDatabase,
   input: {
     userId: string;
@@ -308,9 +309,9 @@ export function commitImport(
     csvText: string;
     skipDuplicates?: boolean;
   },
-): { imported: number; skipped: number; jobId: string } {
-  const preview = previewImport(db, input);
-  const defaultExpense = db
+): Promise<{ imported: number; skipped: number; jobId: string }> {
+  const preview = await previewImport(db, input);
+  const [defaultExpense] = await db
     .select({ id: categories.id })
     .from(categories)
     .where(
@@ -320,8 +321,8 @@ export function commitImport(
         sql`lower(${categories.name}) = 'other expenses'`,
       ),
     )
-    .get();
-  const defaultIncome = db
+    .limit(1);
+  const [defaultIncome] = await db
     .select({ id: categories.id })
     .from(categories)
     .where(
@@ -331,15 +332,15 @@ export function commitImport(
         sql`lower(${categories.name}) = 'other income'`,
       ),
     )
-    .get();
+    .limit(1);
 
   const jobId = randomUUID();
   let imported = 0;
   let skipped = 0;
 
-  db.transaction((tx) => {
-    const dbx = tx as AppDatabase;
-    dbx.insert(importJobs)
+  await db.transaction(async (tx) => {
+    const dbx = tx as unknown as AppDatabase;
+    await dbx.insert(importJobs)
       .values({
         id: jobId,
         userId: input.userId,
@@ -348,8 +349,7 @@ export function commitImport(
         status: "previewed",
         totalRows: preview.totalRows,
         createdAt: Date.now(),
-      })
-      .run();
+      });
 
     for (const row of preview.rows) {
       if (!row.valid || (row.duplicate && input.skipDuplicates !== false)) {
@@ -364,7 +364,7 @@ export function commitImport(
         skipped += 1;
         continue;
       }
-      createTransaction(dbx, {
+      await createTransaction(dbx, {
         userId: input.userId,
         type: row.type,
         occurredOn: row.date,
@@ -378,7 +378,7 @@ export function commitImport(
       imported += 1;
     }
 
-    dbx.update(importJobs)
+    await dbx.update(importJobs)
       .set({
         status: "committed",
         importedRows: imported,
@@ -393,8 +393,7 @@ export function commitImport(
               )
             : null,
       })
-      .where(eq(importJobs.id, jobId))
-      .run();
+      .where(eq(importJobs.id, jobId));
   });
 
   return { imported, skipped, jobId };

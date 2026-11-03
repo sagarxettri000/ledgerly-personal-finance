@@ -36,12 +36,15 @@ export default async function TransactionDetailPage({
 }) {
   const user = await requireUser();
   const { id } = await params;
-  const db = getDb();
-  const txn = getTransaction(db, user.userId, id);
+  const db = await getDb();
+  const txn = await getTransaction(db, user.userId, id);
   if (!txn) notFound();
 
-  const accounts = listAccounts(db, user.userId);
-  const categories = listCategories(db, user.userId).filter((row) => !row.archivedAt);
+  const [accounts, categoryRows] = await Promise.all([
+    listAccounts(db, user.userId),
+    listCategories(db, user.userId),
+  ]);
+  const categories = categoryRows.filter((row) => !row.archivedAt);
   const editable = ["income", "expense", "refund"].includes(txn.type) && txn.status === "posted";
   const debitTotal = txn.journal.reduce((sum, line) => sum + line.debitMinor, 0);
   const creditTotal = txn.journal.reduce((sum, line) => sum + line.creditMinor, 0);

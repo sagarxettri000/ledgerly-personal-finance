@@ -23,13 +23,13 @@ export async function saveAttachment(
   db: AppDatabase,
   input: { userId: string; transactionId: string; file: File },
 ): Promise<string> {
-  const txn = db
+  const [txn] = await db
     .select({ id: transactions.id })
     .from(transactions)
     .where(
       and(eq(transactions.id, input.transactionId), eq(transactions.userId, input.userId)),
     )
-    .get();
+    .limit(1);
   if (!txn) throw new MoneyError("Transaction not found");
 
   const extension = ALLOWED_MIME_TYPES.get(input.file.type);
@@ -51,7 +51,7 @@ export async function saveAttachment(
   await fs.writeFile(path.join(directory, storedName), buffer, { mode: 0o600 });
 
   const id = randomUUID();
-  db.insert(attachments)
+  await db.insert(attachments)
     .values({
       id,
       userId: input.userId,
@@ -61,22 +61,21 @@ export async function saveAttachment(
       mimeType: input.file.type,
       sizeBytes: input.file.size,
       createdAt: Date.now(),
-    })
-    .run();
+    });
 
   return id;
 }
 
-export function getAttachment(
+export async function getAttachment(
   db: AppDatabase,
   userId: string,
   attachmentId: string,
-): { path: string; mimeType: string; originalName: string } | null {
-  const row = db
+): Promise<{ path: string; mimeType: string; originalName: string } | null> {
+  const [row] = await db
     .select()
     .from(attachments)
     .where(and(eq(attachments.id, attachmentId), eq(attachments.userId, userId)))
-    .get();
+    .limit(1);
   if (!row) return null;
 
   const resolved = path.resolve(uploadDir(), row.storedName);
@@ -90,16 +89,16 @@ export async function deleteAttachment(
   db: AppDatabase,
   input: { userId: string; attachmentId: string },
 ): Promise<void> {
-  const row = db
+  const [row] = await db
     .select()
     .from(attachments)
     .where(
       and(eq(attachments.id, input.attachmentId), eq(attachments.userId, input.userId)),
     )
-    .get();
+    .limit(1);
   if (!row) throw new MoneyError("Receipt not found");
 
-  db.delete(attachments).where(eq(attachments.id, row.id)).run();
+  await db.delete(attachments).where(eq(attachments.id, row.id));
   try {
     await fs.unlink(path.join(uploadDir(), row.storedName));
   } catch {
@@ -107,16 +106,16 @@ export async function deleteAttachment(
   }
 }
 
-export function attachmentCount(
+export async function attachmentCount(
   db: AppDatabase,
   userId: string,
   transactionId: string,
-): number {
-  return db
+): Promise<number> {
+  const rows = await db
     .select({ id: attachments.id })
     .from(attachments)
     .where(
       and(eq(attachments.userId, userId), eq(attachments.transactionId, transactionId)),
-    )
-    .all().length;
+    );
+  return rows.length;
 }

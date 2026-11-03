@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
+import { queryRows } from "@/server/db/client";
 import {
   accountTypes,
   accounts,
@@ -20,62 +21,66 @@ export interface SystemAccountSpec {
   currency: string;
 }
 
-export function ensureSystemLedgerAccount(
+export async function ensureSystemLedgerAccount(
   db: AppDatabase,
   userId: string,
   spec: SystemAccountSpec,
-): string {
-  const existing = db
+): Promise<string> {
+  const [existing] = await db
     .select({ id: ledgerAccounts.id })
     .from(ledgerAccounts)
     .where(and(eq(ledgerAccounts.userId, userId), eq(ledgerAccounts.code, spec.code)))
-    .get();
+    .limit(1);
   if (existing) return existing.id;
 
   const id = randomUUID();
-  db.insert(ledgerAccounts)
-    .values({
-      id,
-      userId,
-      code: spec.code,
-      name: spec.name,
-      kind: spec.kind,
-      normalBalance: spec.normalBalance,
-      currency: spec.currency,
-      isSystem: true,
-      createdAt: Date.now(),
-    })
-    .run();
+  await db.insert(ledgerAccounts).values({
+    id,
+    userId,
+    code: spec.code,
+    name: spec.name,
+    kind: spec.kind,
+    normalBalance: spec.normalBalance,
+    currency: spec.currency,
+    isSystem: true,
+    createdAt: Date.now(),
+  });
   return id;
 }
 
-export function getBaseCurrency(db: AppDatabase, userId: string): string {
-  const profile = db
+export async function getBaseCurrency(
+  db: AppDatabase,
+  userId: string,
+): Promise<string> {
+  const [profile] = await db
     .select({ primaryCurrency: profiles.primaryCurrency })
     .from(profiles)
     .where(eq(profiles.userId, userId))
-    .get();
+    .limit(1);
   if (!profile) throw new MoneyError("User profile is missing");
   return profile.primaryCurrency;
 }
 
-export function ensureCoreAccounts(db: AppDatabase, userId: string): void {
-  const base = getBaseCurrency(db, userId);
-  ensureSystemLedgerAccount(db, userId, {
+export async function ensureCoreAccounts(
+  db: AppDatabase,
+  userId: string,
+): Promise<void> {
+  const base = await getBaseCurrency(db, userId);
+  await ensureSystemLedgerAccount(db, userId, {
     code: "SYS-OPENING",
     name: "Opening Balances",
     kind: "equity",
     normalBalance: "credit",
     currency: base,
   });
-  ensureSystemLedgerAccount(db, userId, {
+  await ensureSystemLedgerAccount(db, userId, {
     code: "SYS-FEES",
     name: "Fees & Charges",
     kind: "expense",
     normalBalance: "debit",
     currency: base,
   });
-  ensureSystemLedgerAccount(db, userId, {
+  await ensureSystemLedgerAccount(db, userId, {
     code: "SYS-ADJUST",
     name: "Balance Adjustments",
     kind: "equity",
@@ -85,11 +90,11 @@ export function ensureCoreAccounts(db: AppDatabase, userId: string): void {
 }
 
 /** Clearing account per currency used to keep cross-currency entries balanced. */
-export function ensureClearingAccount(
+export async function ensureClearingAccount(
   db: AppDatabase,
   userId: string,
   currency: string,
-): string {
+): Promise<string> {
   if (!isCurrencyCode(currency)) throw new MoneyError(`Unsupported currency ${currency}`);
   return ensureSystemLedgerAccount(db, userId, {
     code: `SYS-CLEARING-${currency}`,
@@ -100,12 +105,12 @@ export function ensureClearingAccount(
   });
 }
 
-export function getCategoryLedgerAccount(
+export async function getCategoryLedgerAccount(
   db: AppDatabase,
   userId: string,
   categoryId: string,
-): { ledgerAccountId: string; kind: "income" | "expense"; name: string } {
-  const row = db
+): Promise<{ ledgerAccountId: string; kind: "income" | "expense"; name: string }> {
+  const [row] = await db
     .select({
       ledgerAccountId: categories.ledgerAccountId,
       kind: categories.kind,
@@ -114,7 +119,7 @@ export function getCategoryLedgerAccount(
     })
     .from(categories)
     .where(and(eq(categories.id, categoryId), eq(categories.userId, userId)))
-    .get();
+    .limit(1);
   if (!row) throw new MoneyError("Category not found");
   if (row.archivedAt) throw new MoneyError("That category is archived");
   if (!row.ledgerAccountId) throw new MoneyError("Category has no ledger account");
@@ -152,83 +157,80 @@ export interface AccountSummary {
   transactionCount: number;
 }
 
-export function createAccount(db: AppDatabase, input: CreateAccountInput): string {
+export async function createAccount(
+  db: AppDatabase,
+  input: CreateAccountInput,
+): Promise<string> {
   const name = input.name.trim();
   if (!name) throw new MoneyError("Account name is required");
   if (name.length > 80) throw new MoneyError("Account name is too long");
   if (!isCurrencyCode(input.currency)) throw new MoneyError("Unsupported currency");
   currencyMeta(input.currency);
 
-  const type = db
+  const [type] = await db
     .select()
     .from(accountTypes)
     .where(eq(accountTypes.code, input.typeCode))
-    .get();
+    .limit(1);
   if (!type) throw new MoneyError("Choose a valid account type");
 
-  const existing = db
+  const [existing] = await db
     .select({ id: accounts.id })
     .from(accounts)
     .where(and(eq(accounts.userId, input.userId), sql`lower(${accounts.name}) = ${name.toLowerCase()}`))
-    .get();
+    .limit(1);
   if (existing) throw new MoneyError("You already have an account with that name");
 
   const opening = input.openingBalanceMinor ?? 0;
   if (!Number.isSafeInteger(opening)) throw new MoneyError("Opening balance is invalid");
 
-  const profile = db
+  const [profile] = await db
     .select({ timezone: profiles.timezone })
     .from(profiles)
     .where(eq(profiles.userId, input.userId))
-    .get();
+    .limit(1);
   const openingDate = todayIn(profile?.timezone ?? DEFAULT_TIMEZONE);
 
-  return db.transaction((tx) => {
-    const dbx = tx as AppDatabase;
+  return db.transaction(async (tx) => {
+    const dbx = tx as unknown as AppDatabase;
     const accountId = randomUUID();
     const now = Date.now();
-    dbx
-      .insert(accounts)
-      .values({
-        id: accountId,
-        userId: input.userId,
-        name,
-        typeCode: input.typeCode,
-        currency: input.currency,
-        institution: input.institution?.trim() || null,
-        notes: input.notes?.trim() || null,
-        color: input.color || null,
-        openingBalanceMinor: opening,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .run();
+    await dbx.insert(accounts).values({
+      id: accountId,
+      userId: input.userId,
+      name,
+      typeCode: input.typeCode,
+      currency: input.currency,
+      institution: input.institution?.trim() || null,
+      notes: input.notes?.trim() || null,
+      color: input.color || null,
+      openingBalanceMinor: opening,
+      createdAt: now,
+      updatedAt: now,
+    });
 
     const ledgerAccountId = randomUUID();
-    dbx
-      .insert(ledgerAccounts)
-      .values({
-        id: ledgerAccountId,
-        userId: input.userId,
-        code: `ACC-${accountId}`,
-        name,
-        kind: type.classification as "asset" | "liability",
-        normalBalance: type.classification === "asset" ? "debit" : "credit",
-        currency: input.currency,
-        accountId,
-        isSystem: false,
-        createdAt: now,
-      })
-      .run();
+    await dbx.insert(ledgerAccounts).values({
+      id: ledgerAccountId,
+      userId: input.userId,
+      code: `ACC-${accountId}`,
+      name,
+      kind: type.classification as "asset" | "liability",
+      normalBalance: type.classification === "asset" ? "debit" : "credit",
+      currency: input.currency,
+      accountId,
+      isSystem: false,
+      createdAt: now,
+    });
 
-    ensureCoreAccounts(dbx, input.userId);
+    await ensureCoreAccounts(dbx, input.userId);
 
     if (opening !== 0) {
       // Opening equity is kept in the account's own currency so the entry
       // balances per currency without inventing an exchange rate. Foreign
       // balances are translated only when net worth is reported.
-      const base = getBaseCurrency(dbx, input.userId);
-      const openingEquity = ensureSystemLedgerAccount(dbx, input.userId, {
+      const base = await getBaseCurrency(dbx, input.userId);
+      const openingEquity = await ensureSystemLedgerAccount(dbx, input.userId, {
         code: input.currency === base ? "SYS-OPENING" : `SYS-OPENING-${input.currency}`,
         name:
           input.currency === base
@@ -242,7 +244,7 @@ export function createAccount(db: AppDatabase, input: CreateAccountInput): strin
 
       // Opening balances always flow through the opening-equity account so they
       // are counted exactly once and remain visible in the ledger.
-      postEntry(dbx, {
+      await postEntry(dbx, {
         userId: input.userId,
         occurredOn: openingDate,
         description: `Opening balance — ${name}`,
@@ -269,8 +271,11 @@ export function createAccount(db: AppDatabase, input: CreateAccountInput): strin
   });
 }
 
-export function listAccounts(db: AppDatabase, userId: string): AccountSummary[] {
-  const rows = db
+export async function listAccounts(
+  db: AppDatabase,
+  userId: string,
+): Promise<AccountSummary[]> {
+  const rows = await db
     .select({
       id: accounts.id,
       name: accounts.name,
@@ -287,22 +292,22 @@ export function listAccounts(db: AppDatabase, userId: string): AccountSummary[] 
     .from(accounts)
     .innerJoin(accountTypes, eq(accountTypes.code, accounts.typeCode))
     .where(eq(accounts.userId, userId))
-    .orderBy(asc(accounts.archivedAt), asc(accounts.name))
-    .all();
+    .orderBy(asc(accounts.archivedAt), asc(accounts.name));
 
-  const balances = getLedgerBalances(db, userId);
+  const balances = await getLedgerBalances(db, userId);
   const balanceByAccount = new Map(
     balances
       .filter((balance) => balance.accountId)
       .map((balance) => [balance.accountId as string, balance.balanceMinor]),
   );
 
-  const counts = db.all<{ account_id: string; n: number }>(
-    sql`select account_id, count(*) as n from transactions
+  const counts = await queryRows<{ account_id: string; n: number }>(
+    db,
+    sql`select account_id, count(*)::int as n from transactions
         where user_id = ${userId} and status = 'posted'
         group by account_id`,
   );
-  const countByAccount = new Map(counts.map((row) => [row.account_id, row.n]));
+  const countByAccount = new Map(counts.map((row) => [row.account_id, Number(row.n)]));
 
   return rows.map((row) => ({
     ...row,
@@ -312,20 +317,26 @@ export function listAccounts(db: AppDatabase, userId: string): AccountSummary[] 
   }));
 }
 
-export function getAccount(
+export async function getAccount(
   db: AppDatabase,
   userId: string,
   accountId: string,
-): AccountSummary | null {
-  return listAccounts(db, userId).find((account) => account.id === accountId) ?? null;
+): Promise<AccountSummary | null> {
+  return (await listAccounts(db, userId)).find((account) => account.id === accountId) ?? null;
 }
 
-export function assertAccountOwned(
+export async function assertAccountOwned(
   db: AppDatabase,
   userId: string,
   accountId: string,
-): { id: string; currency: string; classification: "asset" | "liability"; name: string; archivedAt: number | null } {
-  const row = db
+): Promise<{
+  id: string;
+  currency: string;
+  classification: "asset" | "liability";
+  name: string;
+  archivedAt: number | null;
+}> {
+  const [row] = await db
     .select({
       id: accounts.id,
       currency: accounts.currency,
@@ -336,7 +347,7 @@ export function assertAccountOwned(
     .from(accounts)
     .innerJoin(accountTypes, eq(accountTypes.code, accounts.typeCode))
     .where(and(eq(accounts.id, accountId), eq(accounts.userId, userId)))
-    .get();
+    .limit(1);
   if (!row) throw new MoneyError("Account not found");
   if (row.archivedAt) throw new MoneyError("That account is archived");
   return {
@@ -348,21 +359,21 @@ export function assertAccountOwned(
   };
 }
 
-export function getAccountLedgerId(
+export async function getAccountLedgerId(
   db: AppDatabase,
   userId: string,
   accountId: string,
-): string {
-  const row = db
+): Promise<string> {
+  const [row] = await db
     .select({ id: ledgerAccounts.id })
     .from(ledgerAccounts)
     .where(and(eq(ledgerAccounts.accountId, accountId), eq(ledgerAccounts.userId, userId)))
-    .get();
+    .limit(1);
   if (!row) throw new LedgerError("Account ledger not found");
   return row.id;
 }
 
-export function updateAccount(
+export async function updateAccount(
   db: AppDatabase,
   input: {
     userId: string;
@@ -372,17 +383,17 @@ export function updateAccount(
     notes?: string | null;
     color?: string | null;
   },
-): void {
+): Promise<void> {
   const name = input.name.trim();
   if (!name) throw new MoneyError("Account name is required");
-  const account = db
+  const [account] = await db
     .select()
     .from(accounts)
     .where(and(eq(accounts.id, input.accountId), eq(accounts.userId, input.userId)))
-    .get();
+    .limit(1);
   if (!account) throw new MoneyError("Account not found");
 
-  const duplicate = db
+  const [duplicate] = await db
     .select({ id: accounts.id })
     .from(accounts)
     .where(
@@ -392,11 +403,12 @@ export function updateAccount(
         sql`${accounts.id} <> ${input.accountId}`,
       ),
     )
-    .get();
+    .limit(1);
   if (duplicate) throw new MoneyError("You already have an account with that name");
 
-  db.transaction((tx) => {
-    tx.update(accounts)
+  await db.transaction(async (tx) => {
+    await tx
+      .update(accounts)
       .set({
         name,
         institution: input.institution?.trim() || null,
@@ -404,28 +416,27 @@ export function updateAccount(
         color: input.color || null,
         updatedAt: Date.now(),
       })
-      .where(eq(accounts.id, input.accountId))
-      .run();
-    tx.update(ledgerAccounts)
+      .where(eq(accounts.id, input.accountId));
+    await tx
+      .update(ledgerAccounts)
       .set({ name })
-      .where(eq(ledgerAccounts.accountId, input.accountId))
-      .run();
+      .where(eq(ledgerAccounts.accountId, input.accountId));
   });
 }
 
-export function setAccountArchived(
+export async function setAccountArchived(
   db: AppDatabase,
   input: { userId: string; accountId: string; archived: boolean },
-): void {
-  const account = db
+): Promise<void> {
+  const [account] = await db
     .select({ id: accounts.id })
     .from(accounts)
     .where(and(eq(accounts.id, input.accountId), eq(accounts.userId, input.userId)))
-    .get();
+    .limit(1);
   if (!account) throw new MoneyError("Account not found");
 
   if (input.archived) {
-    const balance = getLedgerBalances(db, input.userId).find(
+    const balance = (await getLedgerBalances(db, input.userId)).find(
       (row) => row.accountId === input.accountId,
     );
     if (balance && balance.balanceMinor !== 0) {
@@ -435,25 +446,30 @@ export function setAccountArchived(
     }
   }
 
-  db.update(accounts)
+  await db
+    .update(accounts)
     .set({ archivedAt: input.archived ? Date.now() : null, updatedAt: Date.now() })
-    .where(eq(accounts.id, input.accountId))
-    .run();
+    .where(eq(accounts.id, input.accountId));
 }
 
-export function listActiveAccounts(db: AppDatabase, userId: string): AccountSummary[] {
-  return listAccounts(db, userId).filter((account) => account.archivedAt === null);
+export async function listActiveAccounts(
+  db: AppDatabase,
+  userId: string,
+): Promise<AccountSummary[]> {
+  return (await listAccounts(db, userId)).filter((account) => account.archivedAt === null);
 }
 
-export function listAccountTypes(db: AppDatabase) {
-  return db.select().from(accountTypes).orderBy(asc(accountTypes.sortOrder)).all();
+export async function listAccountTypes(db: AppDatabase) {
+  return db.select().from(accountTypes).orderBy(asc(accountTypes.sortOrder));
 }
 
-export function countAccounts(db: AppDatabase, userId: string): number {
-  const row = db
-    .select({ n: sql<number>`count(*)` })
+export async function countAccounts(
+  db: AppDatabase,
+  userId: string,
+): Promise<number> {
+  const [row] = await db
+    .select({ n: sql<number>`count(*)::int` })
     .from(accounts)
-    .where(and(eq(accounts.userId, userId), isNull(accounts.archivedAt)))
-    .get();
-  return row?.n ?? 0;
+    .where(and(eq(accounts.userId, userId), isNull(accounts.archivedAt)));
+  return Number(row?.n ?? 0);
 }

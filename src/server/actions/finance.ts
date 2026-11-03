@@ -1,7 +1,6 @@
 "use server";
 
 import { randomUUID } from "node:crypto";
-import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getDb } from "@/server/db/client";
 import { requireActionUser } from "@/server/auth/guards";
@@ -21,21 +20,6 @@ import {
 import { saveAttachment, deleteAttachment } from "@/server/services/attachments";
 import { errorState, successState, type ActionState } from "./types";
 
-function revalidateFinance(): void {
-  for (const path of [
-    "/dashboard",
-    "/transactions",
-    "/accounts",
-    "/budgets",
-    "/goals",
-    "/bills",
-    "/analytics",
-    "/settings",
-  ]) {
-    revalidatePath(path);
-  }
-}
-
 function readString(formData: FormData, key: string): string {
   const value = formData.get(key);
   return typeof value === "string" ? value.trim() : "";
@@ -51,7 +35,7 @@ export async function createAccountAction(
     const openingRaw = readString(formData, "openingBalance");
     const openingBalanceMinor = openingRaw ? parseAmountToMinor(openingRaw, currency) : 0;
 
-    createAccount(getDb(), {
+    await createAccount(await getDb(), {
       userId: user.userId,
       name: readString(formData, "name"),
       typeCode: readString(formData, "typeCode") || "cash",
@@ -60,7 +44,6 @@ export async function createAccountAction(
       institution: readString(formData, "institution") || null,
       notes: readString(formData, "notes") || null,
     });
-    revalidateFinance();
     return successState("Account created.");
   } catch (error) {
     return errorState(error instanceof Error ? error.message : "Could not create the account.");
@@ -73,14 +56,13 @@ export async function updateAccountAction(
 ): Promise<ActionState> {
   try {
     const user = await requireActionUser();
-    updateAccount(getDb(), {
+    await updateAccount(await getDb(), {
       userId: user.userId,
       accountId: readString(formData, "accountId"),
       name: readString(formData, "name"),
       institution: readString(formData, "institution") || null,
       notes: readString(formData, "notes") || null,
     });
-    revalidateFinance();
     return successState("Account updated.");
   } catch (error) {
     return errorState(error instanceof Error ? error.message : "Could not update the account.");
@@ -94,12 +76,11 @@ export async function archiveAccountAction(
   try {
     const user = await requireActionUser();
     const archived = readString(formData, "archived") === "true";
-    setAccountArchived(getDb(), {
+    await setAccountArchived(await getDb(), {
       userId: user.userId,
       accountId: readString(formData, "accountId"),
       archived,
     });
-    revalidateFinance();
     return successState(archived ? "Account archived." : "Account restored.");
   } catch (error) {
     return errorState(error instanceof Error ? error.message : "Could not archive the account.");
@@ -149,16 +130,16 @@ export async function createTransactionAction(
       return errorState("Please check the form.", fieldErrors);
     }
     const values = parsed.data;
-    const db = getDb();
+    const db = await getDb();
     const idempotencyKey = values.idempotencyKey || randomUUID();
 
     if (values.type === "transfer") {
       if (!values.accountId || !values.counterAccountId) {
         return errorState("Choose both accounts.", { accountId: "Choose an account" });
       }
-      const from = assertAccountOwned(db, user.userId, values.accountId);
+      const from = await assertAccountOwned(db, user.userId, values.accountId);
       const amountMinor = parseAmountToMinor(readString(formData, "amount"), from.currency);
-      const toAccount = assertAccountOwned(db, user.userId, values.counterAccountId);
+      const toAccount = await assertAccountOwned(db, user.userId, values.counterAccountId);
       let toAmountMinor: number | undefined;
       if (toAccount.currency !== from.currency) {
         if (!values.toAmount) {
@@ -171,7 +152,7 @@ export async function createTransactionAction(
       }
       const feeMinor = values.fee ? parseAmountToMinor(values.fee, from.currency) : 0;
 
-      createTransaction(db, {
+      await createTransaction(db, {
         userId: user.userId,
         type: "transfer",
         occurredOn: values.occurredOn,
@@ -186,9 +167,9 @@ export async function createTransactionAction(
       });
     } else if (values.type === "adjustment") {
       if (!values.accountId) return errorState("Choose an account.");
-      const account = assertAccountOwned(db, user.userId, values.accountId);
+      const account = await assertAccountOwned(db, user.userId, values.accountId);
       const amountMinor = parseAmountToMinor(readString(formData, "amount"), account.currency);
-      createTransaction(db, {
+      await createTransaction(db, {
         userId: user.userId,
         type: "adjustment",
         occurredOn: values.occurredOn,
@@ -202,9 +183,9 @@ export async function createTransactionAction(
     } else {
       if (!values.accountId) return errorState("Choose an account.");
       if (!values.categoryId) return errorState("Choose a category.");
-      const account = assertAccountOwned(db, user.userId, values.accountId);
+      const account = await assertAccountOwned(db, user.userId, values.accountId);
       const amountMinor = parseAmountToMinor(readString(formData, "amount"), account.currency);
-      createTransaction(db, {
+      await createTransaction(db, {
         userId: user.userId,
         type: values.type,
         occurredOn: values.occurredOn,
@@ -218,7 +199,6 @@ export async function createTransactionAction(
       });
     }
 
-    revalidateFinance();
     return successState("Transaction saved.");
   } catch (error) {
     if (error instanceof MoneyError) return errorState(error.message);
@@ -233,7 +213,7 @@ export async function updateTransactionAction(
 ): Promise<ActionState> {
   try {
     const user = await requireActionUser();
-    const db = getDb();
+    const db = await getDb();
     const transactionId = readString(formData, "transactionId");
     const type = readString(formData, "type") as "income" | "expense" | "refund";
     const occurredOn = readString(formData, "occurredOn");
@@ -246,10 +226,10 @@ export async function updateTransactionAction(
     if (!["income", "expense", "refund"].includes(type)) {
       return errorState("Only income, expenses and refunds can be edited. Void and re-record transfers.");
     }
-    const account = assertAccountOwned(db, user.userId, accountId);
+    const account = await assertAccountOwned(db, user.userId, accountId);
     const amountMinor = parseAmountToMinor(readString(formData, "amount"), account.currency);
 
-    updateTransaction(db, {
+    await updateTransaction(db, {
       userId: user.userId,
       transactionId,
       values: {
@@ -264,7 +244,6 @@ export async function updateTransactionAction(
         amountMinor,
       },
     });
-    revalidateFinance();
     return successState("Correction saved. The original entry was reversed, not erased.");
   } catch (error) {
     return errorState(
@@ -279,11 +258,11 @@ export async function voidTransactionAction(
 ): Promise<ActionState> {
   try {
     const user = await requireActionUser();
-    voidTransaction(getDb(), {
+    const transactionId = readString(formData, "transactionId");
+    await voidTransaction(await getDb(), {
       userId: user.userId,
-      transactionId: readString(formData, "transactionId"),
+      transactionId,
     });
-    revalidateFinance();
     return successState("Transaction voided. A reversing entry was posted.");
   } catch (error) {
     return errorState(error instanceof Error ? error.message : "Could not void the transaction.");
@@ -299,8 +278,7 @@ export async function uploadReceiptAction(
     const file = formData.get("receipt");
     if (!(file instanceof File) || file.size === 0) return errorState("Choose a file to upload.");
     const transactionId = readString(formData, "transactionId");
-    await saveAttachment(getDb(), { userId: user.userId, transactionId, file });
-    revalidatePath(`/transactions/${transactionId}`);
+    await saveAttachment(await getDb(), { userId: user.userId, transactionId, file });
     return successState("Receipt attached.");
   } catch (error) {
     return errorState(error instanceof Error ? error.message : "Could not upload the receipt.");
@@ -313,11 +291,10 @@ export async function deleteReceiptAction(
 ): Promise<ActionState> {
   try {
     const user = await requireActionUser();
-    await deleteAttachment(getDb(), {
+    await deleteAttachment(await getDb(), {
       userId: user.userId,
       attachmentId: readString(formData, "attachmentId"),
     });
-    revalidatePath(`/transactions/${readString(formData, "transactionId")}`);
     return successState("Receipt removed.");
   } catch (error) {
     return errorState(error instanceof Error ? error.message : "Could not remove the receipt.");

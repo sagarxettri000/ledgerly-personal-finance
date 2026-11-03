@@ -46,9 +46,9 @@ async function clientMeta(): Promise<{ ip: string | null; userAgent: string | nu
 }
 
 async function startSession(userId: string): Promise<void> {
-  const db = getDb();
+  const db = await getDb();
   const meta = await clientMeta();
-  const { token, expiresAt } = createSession(db, {
+  const { token, expiresAt } = await createSession(db, {
     userId,
     userAgent: meta.userAgent,
     ip: meta.ip,
@@ -80,12 +80,12 @@ export async function registerAction(
   const pwProblem = passwordProblem(parsed.data.password);
   if (pwProblem) return errorState(pwProblem, { password: pwProblem });
 
-  const db = getDb();
+  const db = await getDb();
   const meta = await clientMeta();
   let userId: string;
   try {
     const passwordHash = await hashPassword(parsed.data.password);
-    userId = createUser(db, {
+    userId = await createUser(db, {
       email: parsed.data.email,
       displayName: parsed.data.displayName,
       passwordHash,
@@ -104,7 +104,7 @@ export async function registerAction(
   // Email verification token. Delivery is not configured in this build; the
   // token is written so a mail provider can be plugged in without schema work.
   const token = randomBytes(32).toString("base64url");
-  db.insert(authTokens)
+  await db.insert(authTokens)
     .values({
       id: randomBytes(16).toString("hex"),
       userId,
@@ -112,11 +112,10 @@ export async function registerAction(
       tokenHash: hashToken(token),
       expiresAt: Date.now() + 24 * 60 * 60 * 1000,
       createdAt: Date.now(),
-    })
-    .run();
+    });
 
-  recordLoginAttempt(db, { email: parsed.data.email, ip: meta.ip, success: true });
-  writeAudit(db, {
+  await recordLoginAttempt(db, { email: parsed.data.email, ip: meta.ip, success: true });
+  await writeAudit(db, {
     userId,
     action: "user.registered",
     entityType: "user",
@@ -139,16 +138,16 @@ export async function loginAction(
     return errorState("Enter your email and password.");
   }
 
-  const db = getDb();
+  const db = await getDb();
   const meta = await clientMeta();
-  const limit = checkLoginRateLimit(db, { email, ip: meta.ip });
+  const limit = await checkLoginRateLimit(db, { email, ip: meta.ip });
   if (!limit.allowed) {
     return errorState(
       `Too many attempts. Try again in ${limit.retryAfterMinutes} minutes.`,
     );
   }
 
-  const user = db
+  const [user] = await db
     .select({
       id: users.id,
       passwordHash: users.passwordHash,
@@ -156,16 +155,16 @@ export async function loginAction(
     })
     .from(users)
     .where(eq(users.email, email))
-    .get();
+    .limit(1);
 
   const valid = user ? await verifyPassword(password, user.passwordHash) : false;
-  recordLoginAttempt(db, { email, ip: meta.ip, success: valid && !!user && !user.deletedAt });
+  await recordLoginAttempt(db, { email, ip: meta.ip, success: valid && !!user && !user.deletedAt });
 
   if (!user || !valid || user.deletedAt) {
     return errorState(GENERIC_LOGIN_ERROR);
   }
 
-  writeAudit(db, {
+  await writeAudit(db, {
     userId: user.id,
     action: "user.login",
     entityType: "session",
@@ -178,14 +177,14 @@ export async function loginAction(
 export async function logoutAction(): Promise<void> {
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;
-  const db = getDb();
+  const db = await getDb();
   if (token) {
-    const session = db
+    const [session] = await db
       .select({ id: sessions.id })
       .from(sessions)
       .where(eq(sessions.tokenHash, hashToken(token)))
-      .get();
-    if (session) revokeSession(db, session.id);
+      .limit(1);
+    if (session) await revokeSession(db, session.id);
   }
   store.delete(SESSION_COOKIE);
   redirect("/login");
@@ -199,17 +198,17 @@ export async function requestPasswordResetAction(
   const parsed = emailSchema.safeParse(emailRaw);
   if (!parsed.success) return errorState("Enter a valid email address.");
 
-  const db = getDb();
-  const user = db
+  const db = await getDb();
+  const [user] = await db
     .select({ id: users.id })
     .from(users)
     .where(eq(users.email, parsed.data))
-    .get();
+    .limit(1);
 
   // Always report success to avoid revealing which emails are registered.
   if (user) {
     const token = randomBytes(32).toString("base64url");
-    db.insert(authTokens)
+    await db.insert(authTokens)
       .values({
         id: randomBytes(16).toString("hex"),
         userId: user.id,
@@ -217,9 +216,8 @@ export async function requestPasswordResetAction(
         tokenHash: hashToken(token),
         expiresAt: Date.now() + 60 * 60 * 1000,
         createdAt: Date.now(),
-      })
-      .run();
-    writeAudit(db, {
+      });
+    await writeAudit(db, {
       userId: user.id,
       action: "user.password_reset_requested",
       entityType: "user",
@@ -248,8 +246,8 @@ export async function resetPasswordAction(
   const problem = passwordProblem(password);
   if (problem) return errorState(problem);
 
-  const db = getDb();
-  const row = db
+  const db = await getDb();
+  const [row] = await db
     .select()
     .from(authTokens)
     .where(
@@ -260,17 +258,17 @@ export async function resetPasswordAction(
         gt(authTokens.expiresAt, Date.now()),
       ),
     )
-    .get();
+    .limit(1);
 
   if (!row) return errorState("This reset link is invalid or has expired.");
 
   const passwordHash = await hashPassword(password);
-  db.transaction((tx) => {
-    tx.update(users).set({ passwordHash, updatedAt: Date.now() }).where(eq(users.id, row.userId)).run();
-    tx.update(authTokens).set({ usedAt: Date.now() }).where(eq(authTokens.id, row.id)).run();
+  await db.transaction(async (tx) => {
+    await tx.update(users).set({ passwordHash, updatedAt: Date.now() }).where(eq(users.id, row.userId));
+    await tx.update(authTokens).set({ usedAt: Date.now() }).where(eq(authTokens.id, row.id));
   });
-  revokeAllSessions(db, row.userId);
-  writeAudit(db, {
+  await revokeAllSessions(db, row.userId);
+  await writeAudit(db, {
     userId: row.userId,
     action: "user.password_reset",
     entityType: "user",
@@ -287,8 +285,8 @@ export async function verifyEmailAction(
   const token = String(formData.get("token") ?? "");
   if (!token) return errorState("This verification link is missing its token.");
 
-  const db = getDb();
-  const row = db
+  const db = await getDb();
+  const [row] = await db
     .select()
     .from(authTokens)
     .where(
@@ -299,12 +297,12 @@ export async function verifyEmailAction(
         gt(authTokens.expiresAt, Date.now()),
       ),
     )
-    .get();
+    .limit(1);
   if (!row) return errorState("This verification link is invalid or has expired.");
 
-  db.transaction((tx) => {
-    tx.update(users).set({ emailVerifiedAt: Date.now(), updatedAt: Date.now() }).where(eq(users.id, row.userId)).run();
-    tx.update(authTokens).set({ usedAt: Date.now() }).where(eq(authTokens.id, row.id)).run();
+  await db.transaction(async (tx) => {
+    await tx.update(users).set({ emailVerifiedAt: Date.now(), updatedAt: Date.now() }).where(eq(users.id, row.userId));
+    await tx.update(authTokens).set({ usedAt: Date.now() }).where(eq(authTokens.id, row.id));
   });
 
   return successState("Your email address is verified.");
@@ -332,11 +330,11 @@ export async function updateProfileAction(
   if (!parsed.success) return errorState("Please check the highlighted fields.");
 
   try {
-    updateProfile(getDb(), { userId: user.userId, ...parsed.data });
+    await updateProfile(await getDb(), { userId: user.userId, ...parsed.data });
   } catch (error) {
     return errorState(error instanceof Error ? error.message : "Could not save your profile.");
   }
-  writeAudit(getDb(), {
+  await writeAudit(await getDb(), {
     userId: user.userId,
     action: "user.profile_updated",
     entityType: "profile",
@@ -357,16 +355,16 @@ export async function changePasswordAction(
   const problem = passwordProblem(next);
   if (problem) return errorState(problem);
 
-  const db = getDb();
-  const row = db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, user.userId)).get();
+  const db = await getDb();
+  const [row] = await db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, user.userId)).limit(1);
   if (!row) return errorState("Account not found.");
   const valid = await verifyPassword(current, row.passwordHash);
   if (!valid) return errorState("Your current password is incorrect.");
 
   const passwordHash = await hashPassword(next);
-  db.update(users).set({ passwordHash, updatedAt: Date.now() }).where(eq(users.id, user.userId)).run();
-  revokeAllSessions(db, user.userId, user.sessionId);
-  writeAudit(db, {
+  await db.update(users).set({ passwordHash, updatedAt: Date.now() }).where(eq(users.id, user.userId));
+  await revokeAllSessions(db, user.userId, user.sessionId);
+  await writeAudit(db, {
     userId: user.userId,
     action: "user.password_changed",
     entityType: "user",
@@ -378,23 +376,22 @@ export async function changePasswordAction(
 export async function revokeSessionAction(formData: FormData): Promise<void> {
   const user = await requireActionUser();
   const sessionId = String(formData.get("sessionId") ?? "");
-  const db = getDb();
-  const owned = db
+  const db = await getDb();
+  const [owned] = await db
     .select({ id: sessions.id })
     .from(sessions)
     .where(and(eq(sessions.id, sessionId), eq(sessions.userId, user.userId)))
-    .get();
-  if (owned) revokeSession(db, owned.id);
+    .limit(1);
+  if (owned) await revokeSession(db, owned.id);
   redirect("/settings?section=security");
 }
 
 export async function completeOnboardingAction(): Promise<void> {
   const user = await requireActionUser();
-  getDb()
+  await (await getDb())
     .update(profiles)
     .set({ onboardingCompletedAt: Date.now(), updatedAt: Date.now() })
-    .where(eq(profiles.userId, user.userId))
-    .run();
+    .where(eq(profiles.userId, user.userId));
   redirect("/dashboard");
 }
 
@@ -408,16 +405,16 @@ export async function deleteAccountAction(
     return errorState('Type DELETE in capitals to confirm.');
   }
   const password = String(formData.get("password") ?? "");
-  const db = getDb();
-  const row = db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, user.userId)).get();
+  const db = await getDb();
+  const [row] = await db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, user.userId)).limit(1);
   if (!row || !(await verifyPassword(password, row.passwordHash))) {
     return errorState("Your password is incorrect.");
   }
 
   // Financial history is retained in anonymised form for audit integrity:
   // the account is deactivated and personal identifiers are removed.
-  db.transaction((tx) => {
-    tx.update(users)
+  await db.transaction(async (tx) => {
+    await tx.update(users)
       .set({
         email: `deleted+${user.userId}@invalid.local`,
         displayName: "Deleted user",
@@ -425,15 +422,13 @@ export async function deleteAccountAction(
         deletedAt: Date.now(),
         updatedAt: Date.now(),
       })
-      .where(eq(users.id, user.userId))
-      .run();
-    tx.update(profiles)
+      .where(eq(users.id, user.userId));
+    await tx.update(profiles)
       .set({ fullName: "Deleted user", updatedAt: Date.now() })
-      .where(eq(profiles.userId, user.userId))
-      .run();
+      .where(eq(profiles.userId, user.userId));
   });
-  revokeAllSessions(db, user.userId);
-  writeAudit(db, {
+  await revokeAllSessions(db, user.userId);
+  await writeAudit(db, {
     userId: user.userId,
     action: "user.deleted",
     entityType: "user",
@@ -444,5 +439,4 @@ export async function deleteAccountAction(
   store.delete(SESSION_COOKIE);
   redirect("/login?deleted=1");
 }
-
 

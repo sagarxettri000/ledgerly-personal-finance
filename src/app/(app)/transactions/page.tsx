@@ -71,10 +71,13 @@ export default async function TransactionsPage({
     pageSize: 20,
   };
 
-  const db = getDb();
-  const result = listTransactions(db, user.userId, filters);
-  const accounts = listAccounts(db, user.userId);
-  const categories = listCategories(db, user.userId).filter((row) => !row.archivedAt);
+  const db = await getDb();
+  const [result, accounts, categoryRows] = await Promise.all([
+    listTransactions(db, user.userId, filters),
+    listAccounts(db, user.userId),
+    listCategories(db, user.userId),
+  ]);
+  const categories = categoryRows.filter((row) => !row.archivedAt);
   const totalPages = Math.max(1, Math.ceil(result.total / result.pageSize));
   const hasFilters = Boolean(
     filters.search || filters.type || filters.accountId || filters.categoryId || filters.from || filters.to,

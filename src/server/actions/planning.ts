@@ -1,6 +1,5 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { getDb } from "@/server/db/client";
 import { requireActionUser } from "@/server/auth/guards";
 import { parseAmountToMinor } from "@/lib/money";
@@ -15,12 +14,6 @@ import {
 } from "@/server/services/subscriptions";
 import { createDebt, deleteDebt, recordDebtPayment } from "@/server/services/debts";
 import { errorState, successState, type ActionState } from "./types";
-
-function revalidateAll(): void {
-  for (const path of ["/dashboard", "/budgets", "/goals", "/bills", "/subscriptions", "/debts", "/analytics"]) {
-    revalidatePath(path);
-  }
-}
 
 function str(formData: FormData, key: string): string {
   const value = formData.get(key);
@@ -44,7 +37,7 @@ export async function createBudgetAction(
     }
     if (allocations.length === 0) return errorState("Add at least one category amount.");
 
-    createBudget(getDb(), {
+    await createBudget(await getDb(), {
       userId: user.userId,
       name: str(formData, "name"),
       period: (str(formData, "period") || "monthly") as BudgetPeriod,
@@ -53,7 +46,6 @@ export async function createBudgetAction(
       rollover: str(formData, "rollover") === "on",
       allocations,
     });
-    revalidateAll();
     return successState("Budget created.");
   } catch (error) {
     return errorState(error instanceof Error ? error.message : "Could not create the budget.");
@@ -66,8 +58,7 @@ export async function archiveBudgetAction(
 ): Promise<ActionState> {
   try {
     const user = await requireActionUser();
-    archiveBudget(getDb(), { userId: user.userId, budgetId: str(formData, "budgetId") });
-    revalidateAll();
+    await archiveBudget(await getDb(), { userId: user.userId, budgetId: str(formData, "budgetId") });
     return successState("Budget archived.");
   } catch (error) {
     return errorState(error instanceof Error ? error.message : "Could not archive the budget.");
@@ -80,7 +71,7 @@ export async function createGoalAction(
 ): Promise<ActionState> {
   try {
     const user = await requireActionUser();
-    createGoal(getDb(), {
+    await createGoal(await getDb(), {
       userId: user.userId,
       name: str(formData, "name"),
       targetMinor: parseAmountToMinor(str(formData, "target"), user.baseCurrency),
@@ -89,7 +80,6 @@ export async function createGoalAction(
       note: str(formData, "note") || null,
       color: str(formData, "color") || "#399ED8",
     });
-    revalidateAll();
     return successState("Savings goal created.");
   } catch (error) {
     return errorState(error instanceof Error ? error.message : "Could not create the goal.");
@@ -102,7 +92,7 @@ export async function contributeGoalAction(
 ): Promise<ActionState> {
   try {
     const user = await requireActionUser();
-    recordGoalContribution(getDb(), {
+    await recordGoalContribution(await getDb(), {
       userId: user.userId,
       goalId: str(formData, "goalId"),
       amountMinor: parseAmountToMinor(str(formData, "amount"), user.baseCurrency),
@@ -110,7 +100,6 @@ export async function contributeGoalAction(
       occurredOn: str(formData, "occurredOn") || todayIn(user.timezone),
       note: str(formData, "note") || null,
     });
-    revalidateAll();
     return successState("Goal progress updated.");
   } catch (error) {
     return errorState(error instanceof Error ? error.message : "Could not update the goal.");
@@ -123,8 +112,7 @@ export async function archiveGoalAction(
 ): Promise<ActionState> {
   try {
     const user = await requireActionUser();
-    archiveGoal(getDb(), { userId: user.userId, goalId: str(formData, "goalId") });
-    revalidateAll();
+    await archiveGoal(await getDb(), { userId: user.userId, goalId: str(formData, "goalId") });
     return successState("Goal archived.");
   } catch (error) {
     return errorState(error instanceof Error ? error.message : "Could not archive the goal.");
@@ -137,7 +125,7 @@ export async function createBillAction(
 ): Promise<ActionState> {
   try {
     const user = await requireActionUser();
-    createBill(getDb(), {
+    await createBill(await getDb(), {
       userId: user.userId,
       name: str(formData, "name"),
       payee: str(formData, "payee") || null,
@@ -150,7 +138,6 @@ export async function createBillAction(
       reminderDaysBefore: Number(str(formData, "reminderDaysBefore") || "3"),
       notes: str(formData, "notes") || null,
     });
-    revalidateAll();
     return successState("Bill added.");
   } catch (error) {
     return errorState(error instanceof Error ? error.message : "Could not add the bill.");
@@ -165,13 +152,12 @@ export async function payBillAction(
     const user = await requireActionUser();
     const accountId = str(formData, "accountId");
     if (!accountId) return errorState("Choose the account you paid from.");
-    payBill(getDb(), {
+    await payBill(await getDb(), {
       userId: user.userId,
       billId: str(formData, "billId"),
       accountId,
       occurredOn: str(formData, "occurredOn") || todayIn(user.timezone),
     });
-    revalidateAll();
     return successState("Bill paid and recorded as an expense.");
   } catch (error) {
     return errorState(error instanceof Error ? error.message : "Could not pay the bill.");
@@ -186,7 +172,7 @@ export async function updateBillAction(
     const user = await requireActionUser();
     const dueDate = str(formData, "dueDate");
     if (!isIsoDate(dueDate)) return errorState("Choose a valid due date.");
-    updateBill(getDb(), {
+    await updateBill(await getDb(), {
       userId: user.userId,
       billId: str(formData, "billId"),
       name: str(formData, "name"),
@@ -197,7 +183,6 @@ export async function updateBillAction(
       accountId: str(formData, "accountId") || null,
       categoryId: str(formData, "categoryId") || null,
     });
-    revalidateAll();
     return successState("Bill updated.");
   } catch (error) {
     return errorState(error instanceof Error ? error.message : "Could not update the bill.");
@@ -210,8 +195,7 @@ export async function deleteBillAction(
 ): Promise<ActionState> {
   try {
     const user = await requireActionUser();
-    deleteBill(getDb(), { userId: user.userId, billId: str(formData, "billId") });
-    revalidateAll();
+    await deleteBill(await getDb(), { userId: user.userId, billId: str(formData, "billId") });
     return successState("Bill removed.");
   } catch (error) {
     return errorState(error instanceof Error ? error.message : "Could not remove the bill.");
@@ -224,7 +208,7 @@ export async function createSubscriptionAction(
 ): Promise<ActionState> {
   try {
     const user = await requireActionUser();
-    createSubscription(getDb(), {
+    await createSubscription(await getDb(), {
       userId: user.userId,
       name: str(formData, "name"),
       provider: str(formData, "provider") || null,
@@ -235,7 +219,6 @@ export async function createSubscriptionAction(
       categoryId: str(formData, "categoryId") || null,
       notes: str(formData, "notes") || null,
     });
-    revalidateAll();
     return successState("Subscription added.");
   } catch (error) {
     return errorState(error instanceof Error ? error.message : "Could not add the subscription.");
@@ -252,12 +235,11 @@ export async function setSubscriptionStatusAction(
     if (!["active", "paused", "cancelled"].includes(status)) {
       return errorState("Choose a valid status.");
     }
-    setSubscriptionStatus(getDb(), {
+    await setSubscriptionStatus(await getDb(), {
       userId: user.userId,
       subscriptionId: str(formData, "subscriptionId"),
       status: status as "active" | "paused" | "cancelled",
     });
-    revalidateAll();
     return successState("Subscription updated.");
   } catch (error) {
     return errorState(error instanceof Error ? error.message : "Could not update the subscription.");
@@ -275,7 +257,7 @@ export async function createDebtAction(
       return errorState("Interest rate must be between 0 and 100.");
     }
     const termRaw = Number(str(formData, "termMonths") || "0");
-    createDebt(getDb(), {
+    await createDebt(await getDb(), {
       userId: user.userId,
       name: str(formData, "name"),
       lender: str(formData, "lender") || null,
@@ -295,7 +277,6 @@ export async function createDebtAction(
       paymentDay: Number(str(formData, "paymentDay") || "1"),
       notes: str(formData, "notes") || null,
     });
-    revalidateAll();
     return successState("Debt added.");
   } catch (error) {
     return errorState(error instanceof Error ? error.message : "Could not add the debt.");
@@ -308,14 +289,13 @@ export async function recordDebtPaymentAction(
 ): Promise<ActionState> {
   try {
     const user = await requireActionUser();
-    const result = recordDebtPayment(getDb(), {
+    const result = await recordDebtPayment(await getDb(), {
       userId: user.userId,
       debtId: str(formData, "debtId"),
       amountMinor: parseAmountToMinor(str(formData, "amount"), user.baseCurrency),
       paidOn: str(formData, "paidOn") || todayIn(user.timezone),
       note: str(formData, "note") || null,
     });
-    revalidateAll();
     return successState(
       `Payment recorded: ${result.principalMinor / 100} principal, ${result.interestMinor / 100} interest.`,
     );
@@ -330,8 +310,7 @@ export async function deleteDebtAction(
 ): Promise<ActionState> {
   try {
     const user = await requireActionUser();
-    deleteDebt(getDb(), { userId: user.userId, debtId: str(formData, "debtId") });
-    revalidateAll();
+    await deleteDebt(await getDb(), { userId: user.userId, debtId: str(formData, "debtId") });
     return successState("Debt removed.");
   } catch (error) {
     return errorState(error instanceof Error ? error.message : "Could not remove the debt.");

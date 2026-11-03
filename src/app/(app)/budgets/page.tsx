@@ -31,10 +31,12 @@ const PERIOD_LABEL: Record<string, string> = {
 
 export default async function BudgetsPage() {
   const user = await requireUser();
-  const db = getDb();
+  const db = await getDb();
   const today = todayIn(user.timezone);
-  const budgets = listBudgets(db, user.userId, today);
-  const categories = budgetCategoryOptions(db, user.userId);
+  const [budgets, categories] = await Promise.all([
+    listBudgets(db, user.userId, today),
+    budgetCategoryOptions(db, user.userId),
+  ]);
 
   const current = budgets.filter((budget) => today >= budget.startDate && today <= budget.endDate);
   const others = budgets.filter((budget) => !current.includes(budget));

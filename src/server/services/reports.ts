@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import type { AppDatabase } from "@/server/db/client";
+import { queryRows, type AppDatabase } from "@/server/db/client";
 import { MoneyError, convertMinor, formatMoney } from "@/lib/money";
 import { addMonthsClamped, monthLabel, endOfMonth, todayIn } from "@/lib/dates";
 import { getBaseCurrency, listAccounts, type AccountSummary } from "./accounts";
@@ -25,28 +25,35 @@ export interface NetWorth {
   missingRates: string[];
 }
 
-function latestRateMicro(
+async function latestRateMicro(
   db: AppDatabase,
   from: string,
   to: string,
   today: string,
-): number | null {
+): Promise<number | null> {
   if (from === to) return 1_000_000;
-  const rate = resolveRate(db, from, to, today);
+  const rate = await resolveRate(db, from, to, today);
   return rate?.rateMicro ?? null;
 }
 
-export function getNetWorth(db: AppDatabase, userId: string, today: string): NetWorth {
-  const base = getBaseCurrency(db, userId);
-  const balances = db.all<{ currency: string; kind: string; total: number }>(
+export async function getNetWorth(
+  db: AppDatabase,
+  userId: string,
+  today: string,
+): Promise<NetWorth> {
+  const [base, balances] = await Promise.all([
+    getBaseCurrency(db, userId),
+    queryRows<{ currency: string; kind: string; total: number }>(
+      db,
     sql`select la.currency as currency, la.kind as kind,
                sum(jl.debit_minor - jl.credit_minor) as total
         from journal_lines jl
         join journal_entries je on je.id = jl.entry_id
         join ledger_accounts la on la.id = jl.ledger_account_id
-        where je.user_id = ${userId} and la.is_system = 0
+        where je.user_id = ${userId} and la.is_system = false
         group by la.currency, la.kind`,
-  );
+    ),
+  ]);
 
   const byCurrencyMap = new Map<string, { assets: number; liabilities: number }>();
   for (const row of balances) {
@@ -61,9 +68,17 @@ export function getNetWorth(db: AppDatabase, userId: string, today: string): Net
   const missingRates: string[] = [];
   const byCurrency: CurrencyTotal[] = [];
 
+  const rateEntries = await Promise.all(
+    [...byCurrencyMap].map(async ([currency]) => [
+      currency,
+      await latestRateMicro(db, currency, base, today),
+    ] as const),
+  );
+  const rates = new Map(rateEntries);
+
   for (const [currency, bucket] of byCurrencyMap) {
     byCurrency.push({ currency, amountMinor: bucket.assets - bucket.liabilities });
-    const rate = latestRateMicro(db, currency, base, today);
+    const rate = rates.get(currency) ?? null;
     if (rate === null) {
       missingRates.push(currency);
       continue;
@@ -90,14 +105,15 @@ export interface MonthlyPoint {
   netMinor: number;
 }
 
-export function monthlySeries(
+export async function monthlySeries(
   db: AppDatabase,
   userId: string,
   today: string,
   months = 12,
-): MonthlyPoint[] {
+): Promise<MonthlyPoint[]> {
   const start = addMonthsClamped(`${today.slice(0, 7)}-01`, -(months - 1));
-  const rows = db.all<{ month: string; income: number; expense: number }>(
+  const rows = await queryRows<{ month: string; income: number; expense: number }>(
+    db,
     sql`select substr(occurred_on, 1, 7) as month,
                coalesce(sum(case when type in ('income') then base_amount_minor
                                  when type = 'refund' then -base_amount_minor else 0 end), 0) as income,
@@ -142,8 +158,8 @@ export interface DashboardData {
   accounts: AccountSummary[];
   budgets: BudgetProgress[];
   budgetSummary: { allocatedMinor: number; spentMinor: number; percentUsed: number; count: number };
-  goals: ReturnType<typeof listGoals>;
-  goalSummary: ReturnType<typeof goalSummary>;
+  goals: Awaited<ReturnType<typeof listGoals>>;
+  goalSummary: Awaited<ReturnType<typeof goalSummary>>;
   bills: BillRow[];
   billSummary: ReturnType<typeof billSummary>;
   recent: TransactionRow[];
@@ -151,32 +167,54 @@ export interface DashboardData {
   categoryBreakdown: Array<{ categoryId: string; name: string; color: string; totalMinor: number }>;
   hasData: boolean;
   subscriptions: ReturnType<typeof subscriptionSummary>;
-  debts: ReturnType<typeof listDebts>;
+  debts: Awaited<ReturnType<typeof listDebts>>;
 }
 
-export function getDashboard(
+export async function getDashboard(
   db: AppDatabase,
   userId: string,
   timezone: string,
-): DashboardData {
+): Promise<DashboardData> {
   const today = todayIn(timezone);
   const monthStart = `${today.slice(0, 7)}-01`;
   const monthEnd = endOfMonth(today);
-  const baseCurrency = getBaseCurrency(db, userId);
+  const [
+    baseCurrency,
+    counts,
+    netWorth,
+    budgets,
+    goals,
+    bills,
+    subscriptions,
+    debts,
+    categoryRows,
+    recentResult,
+    accounts,
+    budgetSummary,
+    goalSummaryData,
+    monthlyPoints,
+  ] = await Promise.all([
+    getBaseCurrency(db, userId),
+    getTransactionCounts(db, userId, monthStart, monthEnd),
+    getNetWorth(db, userId, today),
+    listBudgets(db, userId, today),
+    listGoals(db, userId, today),
+    listBills(db, userId, today),
+    listSubscriptions(db, userId, today),
+    listDebts(db, userId),
+    categorySpend(db, userId, monthStart, monthEnd),
+    listTransactions(db, userId, { pageSize: 8 }),
+    listAccounts(db, userId),
+    budgetTotals(db, userId, today),
+    goalSummary(db, userId, today),
+    monthlySeries(db, userId, today),
+  ]);
 
-  const counts = getTransactionCounts(db, userId, monthStart, monthEnd);
-  const netWorth = getNetWorth(db, userId, today);
-  const budgets = listBudgets(db, userId, today);
-  const goals = listGoals(db, userId, today);
-  const bills = listBills(db, userId, today);
-  const subscriptions = listSubscriptions(db, userId, today);
-  const debts = listDebts(db, userId);
-
-  const categoryBreakdown = categorySpend(db, userId, monthStart, monthEnd)
+  const categoryBreakdown = categoryRows
     .filter((row) => row.totalMinor > 0)
     .sort((a, b) => b.totalMinor - a.totalMinor);
 
-  const recent = listTransactions(db, userId, { pageSize: 8 }).rows;
+  const recent = recentResult.rows;
 
   return {
     today,
@@ -189,15 +227,15 @@ export function getDashboard(
     netMinor: counts.incomeMinor - counts.expenseMinor,
     transferMinor: counts.transferMinor,
     netWorth,
-    accounts: listAccounts(db, userId),
+    accounts,
     budgets,
-    budgetSummary: budgetTotals(db, userId, today),
+    budgetSummary,
     goals,
-    goalSummary: goalSummary(db, userId, today),
+    goalSummary: goalSummaryData,
     bills,
     billSummary: billSummary(bills, today),
     recent,
-    monthlySeries: monthlySeries(db, userId, today),
+    monthlySeries: monthlyPoints,
     categoryBreakdown,
     hasData: counts.count > 0 || netWorth.byCurrency.length > 0,
     subscriptions: subscriptionSummary(subscriptions),
@@ -212,31 +250,32 @@ export interface NetWorthPoint {
 }
 
 /** Net worth at each month end, valued at the latest known exchange rates. */
-export function netWorthHistory(
+export async function netWorthHistory(
   db: AppDatabase,
   userId: string,
   today: string,
   months = 6,
-): NetWorthPoint[] {
-  const base = getBaseCurrency(db, userId);
+): Promise<NetWorthPoint[]> {
+  const base = await getBaseCurrency(db, userId);
   const points: NetWorthPoint[] = [];
 
   for (let index = months - 1; index >= 0; index -= 1) {
     const monthDate = addMonthsClamped(`${today.slice(0, 7)}-01`, -index);
     const monthEnd = endOfMonth(monthDate);
-    const rows = db.all<{ currency: string; total: number }>(
+    const rows = await queryRows<{ currency: string; total: number }>(
+      db,
       sql`select la.currency as currency,
                  sum(jl.debit_minor - jl.credit_minor) as total
           from journal_lines jl
           join journal_entries je on je.id = jl.entry_id
           join ledger_accounts la on la.id = jl.ledger_account_id
-          where je.user_id = ${userId} and la.is_system = 0 and la.kind in ('asset','liability')
+          where je.user_id = ${userId} and la.is_system = false and la.kind in ('asset','liability')
             and je.occurred_on <= ${monthEnd}
           group by la.currency`,
     );
     let net = 0;
     for (const row of rows) {
-      const rate = latestRateMicro(db, row.currency, base, today);
+      const rate = await latestRateMicro(db, row.currency, base, today);
       if (rate === null) continue;
       net += convertMinor(row.total, rate, row.currency, base);
     }
@@ -272,36 +311,46 @@ export interface AnalyticsData {
   averageMonthlyExpenseMinor: number;
 }
 
-export function getAnalytics(
+export async function getAnalytics(
   db: AppDatabase,
   userId: string,
   timezone: string,
   months = 12,
-): AnalyticsData {
+): Promise<AnalyticsData> {
   const today = todayIn(timezone);
   const monthStart = `${today.slice(0, 7)}-01`;
   const monthEnd = endOfMonth(today);
-  const series = monthlySeries(db, userId, today, months);
+  const [series, merchants, savingsRows, debts, baseCurrency, categories, budgets, history, netWorth] =
+    await Promise.all([
+      monthlySeries(db, userId, today, months),
+      queryRows<{ merchant: string; totalMinor: number; count: number }>(
+        db,
+        sql`select coalesce(nullif(trim(merchant), ''), 'Unspecified') as merchant,
+                   sum(base_amount_minor) as "totalMinor", count(*) as count
+            from transactions
+            where user_id = ${userId} and status = 'posted' and type = 'expense'
+              and occurred_on >= ${monthStart} and occurred_on <= ${monthEnd}
+            group by coalesce(nullif(trim(merchant), ''), 'Unspecified')
+            order by totalMinor desc
+            limit 6`,
+      ),
+      queryRows<{ month: string; total: number }>(
+        db,
+        sql`select substr(occurred_on,1,7) as month,
+                   sum(case when direction='contribute' then amount_minor else -amount_minor end) as total
+            from goal_contributions
+            where user_id = ${userId}
+            group by substr(occurred_on,1,7)
+            order by month asc`,
+      ),
+      listDebts(db, userId),
+      getBaseCurrency(db, userId),
+      categorySpend(db, userId, monthStart, monthEnd),
+      listBudgets(db, userId, today),
+      netWorthHistory(db, userId, today),
+      getNetWorth(db, userId, today),
+    ]);
 
-  const merchants = db.all<{ merchant: string; totalMinor: number; count: number }>(
-    sql`select coalesce(nullif(trim(merchant), ''), 'Unspecified') as merchant,
-               sum(base_amount_minor) as totalMinor, count(*) as count
-        from transactions
-        where user_id = ${userId} and status = 'posted' and type = 'expense'
-          and occurred_on >= ${monthStart} and occurred_on <= ${monthEnd}
-        group by coalesce(nullif(trim(merchant), ''), 'Unspecified')
-        order by totalMinor desc
-        limit 6`,
-  );
-
-  const savingsRows = db.all<{ month: string; total: number }>(
-    sql`select substr(occurred_on,1,7) as month,
-               sum(case when direction='contribute' then amount_minor else -amount_minor end) as total
-        from goal_contributions
-        where user_id = ${userId}
-        group by substr(occurred_on,1,7)
-        order by month asc`,
-  );
   const savingsByMonth = new Map(savingsRows.map((row) => [row.month, row.total]));
 
   const savingsTrend: Array<{ month: string; label: string; savedMinor: number }> = [];
@@ -317,22 +366,21 @@ export function getAnalytics(
     });
   }
 
-  const debts = listDebts(db, userId);
   const totalIncome = series.reduce((sum, point) => sum + point.incomeMinor, 0);
   const totalExpense = series.reduce((sum, point) => sum + point.expenseMinor, 0);
   const activeMonths = series.filter((point) => point.incomeMinor > 0 || point.expenseMinor > 0).length;
 
   return {
     today,
-    baseCurrency: getBaseCurrency(db, userId),
+    baseCurrency,
     monthlySeries: series,
-    categoryBreakdown: categorySpend(db, userId, monthStart, monthEnd)
+    categoryBreakdown: categories
       .filter((row) => row.totalMinor > 0)
       .sort((a, b) => b.totalMinor - a.totalMinor),
     topMerchants: merchants,
-    budgets: listBudgets(db, userId, today),
-    netWorthHistory: netWorthHistory(db, userId, today),
-    netWorth: getNetWorth(db, userId, today),
+    budgets,
+    netWorthHistory: history,
+    netWorth,
     savingsTrend,
     debtReport: debts.map((debt) => ({
       id: debt.id,

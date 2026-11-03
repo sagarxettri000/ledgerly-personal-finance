@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
+import { queryOne } from "@/server/db/client";
 import { budgetAllocations, budgets, categories } from "@/server/db/schema";
 import { MoneyError } from "@/lib/money";
 import { addMonthsClamped, addYears, addDays, isIsoDate, periodBounds } from "@/lib/dates";
@@ -69,18 +70,25 @@ export interface CreateBudgetInput {
   allocations: Array<{ categoryId: string; allocatedMinor: number }>;
 }
 
-export function createBudget(db: AppDatabase, input: CreateBudgetInput): string {
+export async function createBudget(
+  db: AppDatabase,
+  input: CreateBudgetInput,
+): Promise<string> {
   const name = input.name.trim();
   if (!name) throw new MoneyError("Give your budget a name");
   if (!isIsoDate(input.anchorDate)) throw new MoneyError("Choose a valid start date");
   if (input.allocations.length === 0) throw new MoneyError("Add at least one category");
-  if (input.allocations.some((row) => !Number.isSafeInteger(row.allocatedMinor) || row.allocatedMinor <= 0)) {
+  if (
+    input.allocations.some(
+      (row) => !Number.isSafeInteger(row.allocatedMinor) || row.allocatedMinor <= 0,
+    )
+  ) {
     throw new MoneyError("Every category needs an amount above zero");
   }
   const total = input.allocations.reduce((sum, row) => sum + row.allocatedMinor, 0);
   if (!Number.isSafeInteger(total)) throw new MoneyError("Budget total is too large");
 
-  const base = getBaseCurrency(db, input.userId);
+  const base = await getBaseCurrency(db, input.userId);
   let startDate: string;
   let endDate: string;
   if (input.period === "custom") {
@@ -96,60 +104,60 @@ export function createBudget(db: AppDatabase, input: CreateBudgetInput): string 
 
   const categoryIds = [...new Set(input.allocations.map((row) => row.categoryId))];
   for (const categoryId of categoryIds) {
-    const category = db
+    const [category] = await db
       .select({ id: categories.id, kind: categories.kind })
       .from(categories)
       .where(and(eq(categories.id, categoryId), eq(categories.userId, input.userId)))
-      .get();
+      .limit(1);
     if (!category) throw new MoneyError("One of the selected categories was not found");
     if (category.kind !== "expense") throw new MoneyError("Budgets track expense categories");
   }
 
-  return db.transaction((tx) => {
-    const dbx = tx as AppDatabase;
+  return db.transaction(async (tx) => {
+    const dbx = tx as unknown as AppDatabase;
     const budgetId = randomUUID();
     const now = Date.now();
-    dbx.insert(budgets)
-      .values({
-        id: budgetId,
-        userId: input.userId,
-        name,
-        period: input.period,
-        startDate,
-        endDate,
-        currency: base,
-        rollover: Boolean(input.rollover),
-        totalLimitMinor: total,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .run();
+    await dbx.insert(budgets).values({
+      id: budgetId,
+      userId: input.userId,
+      name,
+      period: input.period,
+      startDate,
+      endDate,
+      currency: base,
+      rollover: Boolean(input.rollover),
+      totalLimitMinor: total,
+      createdAt: now,
+      updatedAt: now,
+    });
 
     for (const allocation of input.allocations) {
-      dbx.insert(budgetAllocations)
-        .values({
-          id: randomUUID(),
-          budgetId,
-          categoryId: allocation.categoryId,
-          allocatedMinor: allocation.allocatedMinor,
-          rolloverMinor: 0,
-        })
-        .run();
+      await dbx.insert(budgetAllocations).values({
+        id: randomUUID(),
+        budgetId,
+        categoryId: allocation.categoryId,
+        allocatedMinor: allocation.allocatedMinor,
+        rolloverMinor: 0,
+      });
     }
     return budgetId;
   });
 }
 
-export function listBudgets(db: AppDatabase, userId: string, today: string): BudgetProgress[] {
-  const rows = db
+export async function listBudgets(
+  db: AppDatabase,
+  userId: string,
+  today: string,
+): Promise<BudgetProgress[]> {
+  const rows = await db
     .select()
     .from(budgets)
     .where(and(eq(budgets.userId, userId), isNull(budgets.archivedAt)))
-    .orderBy(asc(budgets.startDate))
-    .all();
+    .orderBy(asc(budgets.startDate));
 
-  return rows.map((budget) => {
-    const allocations = db
+  const results: BudgetProgress[] = [];
+  for (const budget of rows) {
+    const allocations = await db
       .select({
         id: budgetAllocations.id,
         categoryId: budgetAllocations.categoryId,
@@ -159,16 +167,15 @@ export function listBudgets(db: AppDatabase, userId: string, today: string): Bud
       })
       .from(budgetAllocations)
       .innerJoin(categories, eq(categories.id, budgetAllocations.categoryId))
-      .where(eq(budgetAllocations.budgetId, budget.id))
-      .all();
+      .where(eq(budgetAllocations.budgetId, budget.id));
 
-    const spend = categorySpend(db, userId, budget.startDate, budget.endDate);
+    const spend = await categorySpend(db, userId, budget.startDate, budget.endDate);
     const spendByCategory = new Map(spend.map((row) => [row.categoryId, row.totalMinor]));
 
     let previousSpendByCategory = new Map<string, number>();
     const prev = budget.rollover ? previousPeriod(budget) : null;
     if (prev) {
-      const prevSpend = categorySpend(db, userId, prev.start, prev.end);
+      const prevSpend = await categorySpend(db, userId, prev.start, prev.end);
       previousSpendByCategory = new Map(prevSpend.map((row) => [row.categoryId, row.totalMinor]));
     }
 
@@ -199,7 +206,7 @@ export function listBudgets(db: AppDatabase, userId: string, today: string): Bud
     const remainingMinor = allocatedMinor - spentMinor;
     const percentUsed = allocatedMinor > 0 ? (spentMinor / allocatedMinor) * 100 : 0;
 
-    return {
+    results.push({
       id: budget.id,
       name: budget.name,
       period: budget.period as BudgetPeriod,
@@ -221,29 +228,33 @@ export function listBudgets(db: AppDatabase, userId: string, today: string): Bud
         ),
       ),
       allocations: detailed,
-    };
-  });
+    });
+  }
+  return results;
 }
 
-export function archiveBudget(db: AppDatabase, input: { userId: string; budgetId: string }): void {
-  const owned = db
+export async function archiveBudget(
+  db: AppDatabase,
+  input: { userId: string; budgetId: string },
+): Promise<void> {
+  const [owned] = await db
     .select({ id: budgets.id })
     .from(budgets)
     .where(and(eq(budgets.id, input.budgetId), eq(budgets.userId, input.userId)))
-    .get();
+    .limit(1);
   if (!owned) throw new MoneyError("Budget not found");
-  db.update(budgets)
+  await db
+    .update(budgets)
     .set({ archivedAt: Date.now(), updatedAt: Date.now() })
-    .where(eq(budgets.id, input.budgetId))
-    .run();
+    .where(eq(budgets.id, input.budgetId));
 }
 
-export function budgetTotals(
+export async function budgetTotals(
   db: AppDatabase,
   userId: string,
   today: string,
-): { allocatedMinor: number; spentMinor: number; percentUsed: number; count: number } {
-  const active = listBudgets(db, userId, today).filter(
+): Promise<{ allocatedMinor: number; spentMinor: number; percentUsed: number; count: number }> {
+  const active = (await listBudgets(db, userId, today)).filter(
     (budget) => today >= budget.startDate && today <= budget.endDate,
   );
   const allocatedMinor = active.reduce((sum, budget) => sum + budget.allocatedMinor, 0);
@@ -256,7 +267,7 @@ export function budgetTotals(
   };
 }
 
-export function budgetCategoryOptions(db: AppDatabase, userId: string) {
+export async function budgetCategoryOptions(db: AppDatabase, userId: string) {
   return db
     .select({ id: categories.id, name: categories.name, color: categories.color })
     .from(categories)
@@ -267,13 +278,16 @@ export function budgetCategoryOptions(db: AppDatabase, userId: string) {
         isNull(categories.archivedAt),
       ),
     )
-    .orderBy(asc(categories.name))
-    .all();
+    .orderBy(asc(categories.name));
 }
 
-export function deletedBudgetCount(db: AppDatabase, userId: string): number {
-  const row = db.get<{ n: number }>(
-    sql`select count(*) as n from budgets where user_id = ${userId} and archived_at is not null`,
+export async function deletedBudgetCount(
+  db: AppDatabase,
+  userId: string,
+): Promise<number> {
+  const row = await queryOne<{ n: number }>(
+    db,
+    sql`select count(*)::int as n from budgets where user_id = ${userId} and archived_at is not null`,
   );
-  return row?.n ?? 0;
+  return Number(row?.n ?? 0);
 }

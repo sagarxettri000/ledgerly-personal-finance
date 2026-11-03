@@ -33,11 +33,14 @@ export const metadata: Metadata = { title: "Accounts" };
 
 export default async function AccountsPage() {
   const user = await requireUser();
-  const db = getDb();
-  const accounts = listAccounts(db, user.userId);
-  const types = listAccountTypes(db);
-  const categories = listCategories(db, user.userId).filter((row) => !row.archivedAt);
-  const netWorth = getNetWorth(db, user.userId, todayIn(user.timezone));
+  const db = await getDb();
+  const [accounts, types, categoryRows, netWorth] = await Promise.all([
+    listAccounts(db, user.userId),
+    listAccountTypes(db),
+    listCategories(db, user.userId),
+    getNetWorth(db, user.userId, todayIn(user.timezone)),
+  ]);
+  const categories = categoryRows.filter((row) => !row.archivedAt);
 
   const active = accounts.filter((account) => !account.archivedAt);
   const archived = accounts.filter((account) => account.archivedAt);

@@ -10,32 +10,16 @@ Losing the database loses the ledger. Losing receipts is recoverable in meaning 
 
 ---
 
-## Local SQLite
+## Local PGlite
 
-### Online backup (safe while the app runs)
-
-```bash
-mkdir -p backups
-node -e "const D=require('better-sqlite3');const db=new D('./data/ledgerly.db');db.backup('./backups/ledgerly-'+Date.now()+'.db').then(()=>console.log('backup complete')).catch(e=>{console.error(e);process.exit(1)})"
-```
-
-`db.backup()` uses SQLite's backup API and produces a consistent snapshot even with WAL enabled.
-Do **not** copy `ledgerly.db` with `cp` while writes are in flight; copy the `-wal` and `-shm` files
-too if you must use the filesystem.
-
-### Offline copy
-
-Stop the app, then copy `ledgerly.db` plus any `-wal`/`-shm` files.
+Stop the app before copying the configured `DATABASE_PATH` directory. Copy it together with
+`UPLOAD_DIR` (default `./data/uploads`) and keep both copies access-controlled. Do not copy the
+database directory while the app is running.
 
 ### Restore
 
-```bash
-# stop the app first
-cp backups/ledgerly-<timestamp>.db data/ledgerly.db
-rm -f data/ledgerly.db-wal data/ledgerly.db-shm
-npm run db:migrate
-npm run dev
-```
+Stop the app, preserve the current database directory for investigation, restore the backed-up
+database and uploads to their configured paths, then run `npm run db:migrate` and start the app.
 
 Verify with:
 
@@ -46,12 +30,8 @@ Verify with:
 
 ### Integrity check
 
-```bash
-node -e "const D=require('better-sqlite3');const db=new D('./data/ledgerly.db');console.log(db.pragma('integrity_check'));console.log(db.prepare(\"select je.user_id, jl.currency, sum(jl.debit_minor) d, sum(jl.credit_minor) c from journal_lines jl join journal_entries je on je.id=jl.entry_id group by je.user_id, jl.currency having d<>c\").all());"
-```
-
-The second query must return an empty array: any rows mean the ledger is unbalanced and must be
-investigated before the system is used again.
+Run `npm test` against the real migrations after restoring, then sign in and reconcile every user's
+trial balance before reopening writes. Any imbalance must be investigated before the system is used.
 
 ### Receipts
 
@@ -64,7 +44,7 @@ mapping, so restore both together to keep attachments reachable.
 
 ---
 
-## Production PostgreSQL (planned)
+## Managed PostgreSQL
 
 - Enable automated daily snapshots plus point-in-time recovery on the managed instance.
 - Take a manual snapshot before every migration.
@@ -76,8 +56,9 @@ pg_dump --format=custom --no-owner --file="backup-$(date +%Y%m%d).dump" "$DIRECT
 pg_restore --clean --if-exists --no-owner --dbname="$DIRECT_URL" backup-<date>.dump
 ```
 
-Receipts move to private object storage with versioning enabled; replicate to a second region if the
-retention policy requires it.
+Production PostgreSQL and object-storage backups have not been configured or verified in this
+environment. Receipts should use private object storage with versioning; replicate to a second
+region if the retention policy requires it.
 
 ---
 

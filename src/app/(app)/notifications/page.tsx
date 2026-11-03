@@ -12,9 +12,9 @@ export const metadata: Metadata = { title: "Notifications" };
 
 export default async function NotificationsPage() {
   const user = await requireUser();
-  const db = getDb();
-  syncNotifications(db, user.userId, todayIn(user.timezone), user.baseCurrency);
-  const { rows, unread } = listNotifications(db, user.userId, 50);
+  const db = await getDb();
+  await syncNotifications(db, user.userId, todayIn(user.timezone), user.baseCurrency);
+  const { rows, unread } = await listNotifications(db, user.userId, 50);
 
   return (
     <div className="mx-auto max-w-3xl">

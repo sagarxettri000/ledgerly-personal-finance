@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, sql } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
+import { queryOne } from "@/server/db/client";
 import { accounts, goalContributions, savingsGoals } from "@/server/db/schema";
 import { MoneyError } from "@/lib/money";
 import { isIsoDate, daysBetween } from "@/lib/dates";
@@ -32,7 +33,7 @@ export interface GoalProgress {
   }>;
 }
 
-export function createGoal(
+export async function createGoal(
   db: AppDatabase,
   input: {
     userId: string;
@@ -43,7 +44,7 @@ export function createGoal(
     note?: string | null;
     color?: string;
   },
-): string {
+): Promise<string> {
   const name = input.name.trim();
   if (!name) throw new MoneyError("Name your savings goal");
   if (!Number.isSafeInteger(input.targetMinor) || input.targetMinor <= 0) {
@@ -53,41 +54,39 @@ export function createGoal(
     throw new MoneyError("Choose a valid target date");
   }
   if (input.linkedAccountId) {
-    const account = db
+    const [account] = await db
       .select({ id: accounts.id })
       .from(accounts)
       .where(and(eq(accounts.id, input.linkedAccountId), eq(accounts.userId, input.userId)))
-      .get();
+      .limit(1);
     if (!account) throw new MoneyError("Linked account not found");
   }
 
   const id = randomUUID();
   const now = Date.now();
-  db.insert(savingsGoals)
-    .values({
-      id,
-      userId: input.userId,
-      name,
-      note: input.note?.trim() || null,
-      targetMinor: input.targetMinor,
-      currency: getBaseCurrency(db, input.userId),
-      targetDate: input.targetDate ?? null,
-      linkedAccountId: input.linkedAccountId ?? null,
-      status: "active",
-      color: input.color || "#399ED8",
-      createdAt: now,
-      updatedAt: now,
-    })
-    .run();
+  await db.insert(savingsGoals).values({
+    id,
+    userId: input.userId,
+    name,
+    note: input.note?.trim() || null,
+    targetMinor: input.targetMinor,
+    currency: await getBaseCurrency(db, input.userId),
+    targetDate: input.targetDate ?? null,
+    linkedAccountId: input.linkedAccountId ?? null,
+    status: "active",
+    color: input.color || "#399ED8",
+    createdAt: now,
+    updatedAt: now,
+  });
   return id;
 }
 
-export function listGoals(
+export async function listGoals(
   db: AppDatabase,
   userId: string,
   today: string,
-): GoalProgress[] {
-  const rows = db
+): Promise<GoalProgress[]> {
+  const rows = await db
     .select({
       id: savingsGoals.id,
       name: savingsGoals.name,
@@ -103,14 +102,12 @@ export function listGoals(
     .from(savingsGoals)
     .leftJoin(accounts, eq(accounts.id, savingsGoals.linkedAccountId))
     .where(eq(savingsGoals.userId, userId))
-    .orderBy(asc(savingsGoals.createdAt))
-    .all();
+    .orderBy(asc(savingsGoals.createdAt));
 
-  const contributions = db
+  const contributions = await db
     .select()
     .from(goalContributions)
-    .where(eq(goalContributions.userId, userId))
-    .all();
+    .where(eq(goalContributions.userId, userId));
 
   return rows.map((goal) => {
     const goalRows = contributions
@@ -152,7 +149,7 @@ export function listGoals(
   });
 }
 
-export function recordGoalContribution(
+export async function recordGoalContribution(
   db: AppDatabase,
   input: {
     userId: string;
@@ -163,81 +160,86 @@ export function recordGoalContribution(
     note?: string | null;
     accountId?: string | null;
   },
-): void {
+): Promise<void> {
   if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0) {
     throw new MoneyError("Enter an amount above zero");
   }
   if (!isIsoDate(input.occurredOn)) throw new MoneyError("Choose a valid date");
 
-  const goal = db
+  const [goal] = await db
     .select()
     .from(savingsGoals)
     .where(and(eq(savingsGoals.id, input.goalId), eq(savingsGoals.userId, input.userId)))
-    .get();
+    .limit(1);
   if (!goal) throw new MoneyError("Savings goal not found");
   if (goal.status === "archived") throw new MoneyError("This goal is archived");
 
   if (input.direction === "withdraw") {
-    const saved = db.get<{ total: number }>(
-      sql`select coalesce(sum(case when direction='contribute' then amount_minor else -amount_minor end),0) as total
+    const saved = await queryOne<{ total: number }>(
+      db,
+      sql`select coalesce(sum(case when direction='contribute' then amount_minor else -amount_minor end),0)::int as total
           from goal_contributions where goal_id = ${input.goalId}`,
     );
-    if (input.amountMinor > (saved?.total ?? 0)) {
+    if (input.amountMinor > Number(saved?.total ?? 0)) {
       throw new MoneyError("You can't withdraw more than this goal has saved");
     }
   }
 
-  db.transaction((tx) => {
-    const dbx = tx as AppDatabase;
-    dbx.insert(goalContributions)
-      .values({
-        id: randomUUID(),
-        goalId: input.goalId,
-        userId: input.userId,
-        amountMinor: input.amountMinor,
-        direction: input.direction,
-        occurredOn: input.occurredOn,
-        accountId: input.accountId ?? null,
-        note: input.note?.trim() || null,
-        createdAt: Date.now(),
-      })
-      .run();
+  await db.transaction(async (tx) => {
+    const dbx = tx as unknown as AppDatabase;
+    await dbx.insert(goalContributions).values({
+      id: randomUUID(),
+      goalId: input.goalId,
+      userId: input.userId,
+      amountMinor: input.amountMinor,
+      direction: input.direction,
+      occurredOn: input.occurredOn,
+      accountId: input.accountId ?? null,
+      note: input.note?.trim() || null,
+      createdAt: Date.now(),
+    });
 
-    const saved = dbx.get<{ total: number }>(
-      sql`select coalesce(sum(case when direction='contribute' then amount_minor else -amount_minor end),0) as total
+    const saved = await queryOne<{ total: number }>(
+      dbx,
+      sql`select coalesce(sum(case when direction='contribute' then amount_minor else -amount_minor end),0)::int as total
           from goal_contributions where goal_id = ${input.goalId}`,
     );
-    const achieved = (saved?.total ?? 0) >= goal.targetMinor;
-    dbx.update(savingsGoals)
+    const achieved = Number(saved?.total ?? 0) >= goal.targetMinor;
+    await dbx
+      .update(savingsGoals)
       .set({
         status: achieved ? "achieved" : "active",
         achievedAt: achieved ? goal.achievedAt ?? Date.now() : null,
         updatedAt: Date.now(),
       })
-      .where(eq(savingsGoals.id, input.goalId))
-      .run();
+      .where(eq(savingsGoals.id, input.goalId));
   });
 }
 
-export function archiveGoal(db: AppDatabase, input: { userId: string; goalId: string }): void {
-  const owned = db
+export async function archiveGoal(
+  db: AppDatabase,
+  input: { userId: string; goalId: string },
+): Promise<void> {
+  const [owned] = await db
     .select({ id: savingsGoals.id })
     .from(savingsGoals)
     .where(and(eq(savingsGoals.id, input.goalId), eq(savingsGoals.userId, input.userId)))
-    .get();
+    .limit(1);
   if (!owned) throw new MoneyError("Savings goal not found");
-  db.update(savingsGoals)
+  await db
+    .update(savingsGoals)
     .set({ status: "archived", updatedAt: Date.now() })
-    .where(eq(savingsGoals.id, input.goalId))
-    .run();
+    .where(eq(savingsGoals.id, input.goalId));
 }
 
-export function goalSummary(
+export async function goalSummary(
   db: AppDatabase,
   userId: string,
   today: string,
-): { savedMinor: number; targetMinor: number; percent: number; activeCount: number } {
-  const goals = listGoals(db, userId, today).filter((goal) => goal.status !== "archived");
+): Promise<{ savedMinor: number; targetMinor: number; percent: number; activeCount: number }> {
+  const goals = (await listGoals(db, userId, today)).filter(
+    (goal) => goal.status !== "archived",
+  );
   const saved = goals.reduce((sum, goal) => sum + goal.savedMinor, 0);
   const target = goals.reduce((sum, goal) => sum + goal.targetMinor, 0);
   return {
