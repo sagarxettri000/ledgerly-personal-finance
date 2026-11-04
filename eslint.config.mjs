@@ -11,6 +11,7 @@ const config = [
   {
     ignores: [
       ".next/**",
+      ".vercel/**",
       "node_modules/**",
       "data/**",
       "drizzle/**",
