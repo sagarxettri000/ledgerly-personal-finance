@@ -33,6 +33,7 @@ import {
 } from "@/server/actions/settings";
 import { Alert } from "@/components/ui";
 import { InstallApp } from "@/components/install-app";
+import { OfflineAccessSetup } from "@/components/offline-access-setup";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -316,6 +317,7 @@ export default async function SettingsPage() {
           <SectionHeading title="Data & privacy" subtitle="Export, reset or remove your account." />
           <div className="mt-4 grid gap-4">
             <InstallApp />
+            <OfflineAccessSetup />
             <div className="rounded-2xl border border-warning/30 bg-warning-soft/40 p-4">
               <h3 className="text-[13px] font-bold text-ink">Start fresh</h3>
               <p className="mt-1 text-[12px] leading-relaxed text-muted">

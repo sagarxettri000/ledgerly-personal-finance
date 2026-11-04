@@ -1,12 +1,11 @@
 /*
  * Ledgerly service worker.
  *
- * Caches only static application shell assets. Financial pages and API
- * responses are never cached: this build deliberately offers a safe read-only
- * offline shell rather than pretending offline editing works.
+ * Caches static assets and the dedicated offline screen. Financial data and
+ * API responses are never cached; the offline screen uses its encrypted vault.
  */
-const VERSION = "ledgerly-shell-v2";
-const OFFLINE_URL = "/offline";
+const VERSION = "ledgerly-shell-v3";
+const OFFLINE_URL = "/offline.html";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -15,6 +14,7 @@ self.addEventListener("install", (event) => {
       .then((cache) =>
         cache.addAll([
           OFFLINE_URL,
+          "/offline.js",
           "/icon.svg",
           "/icons/ledgerly-192.png",
           "/icons/ledgerly-512.png",

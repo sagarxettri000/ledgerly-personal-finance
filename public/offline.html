@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#17253d">
+    <title>Offline ledger · Ledgerly</title>
+    <style>
+      :root{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:#17253d;background:#f5f7fa;font-synthesis:none}
+      *{box-sizing:border-box}body{margin:0;min-height:100dvh;padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom);background:radial-gradient(ellipse at 90% 0,#e4f2fb 0,transparent 38%),#f5f7fa}
+      main{width:min(100%,620px);margin:0 auto;padding:24px 0 42px}.brand{font-size:12px;letter-spacing:.18em;text-transform:uppercase;font-weight:800;color:#397ba6}
+      h1{font-size:28px;letter-spacing:-.04em;margin:8px 0}p{line-height:1.55}.muted{color:#697589;font-size:13px}.card{background:white;border:1px solid #e1e6ed;border-radius:20px;padding:20px;margin-top:16px;box-shadow:0 6px 24px #17253d0b}
+      label{display:block;font-size:12px;font-weight:700;margin:14px 0 6px}input,select,button{font:inherit}input,select{width:100%;border:1px solid #d6dde7;border-radius:11px;background:white;padding:11px 12px;color:#17253d}
+      button{border:0;border-radius:999px;background:#17253d;color:white;font-weight:700;padding:11px 16px;min-height:42px;cursor:pointer}button:disabled{opacity:.55;cursor:wait}.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}.actions{display:flex;flex-wrap:wrap;gap:9px;margin-top:16px}.secondary{background:white;color:#17253d;border:1px solid #d6dde7}
+      .notice{font-size:12px;background:#eef5fb;border-radius:12px;padding:11px 12px;color:#33465e;margin-top:14px}.error{background:#fff1f0;color:#9d2922}.success{background:#edf8f1;color:#23613c}.entry{padding:10px 0;border-bottom:1px solid #edf0f4;display:flex;justify-content:space-between;gap:12px;font-size:13px}.entry:last-child{border:0}.tag{white-space:nowrap;color:#84600c;font-size:11px}.tag.conflict{color:#a5362e}.hidden{display:none!important}
+      @media(max-width:420px){main{padding-top:18px}.card{padding:16px}.row{grid-template-columns:1fr}h1{font-size:25px}}
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="brand">Ledgerly · Offline</div>
+      <h1>Your private offline ledger</h1>
+      <p class="muted">Unlock this device’s encrypted snapshot to review recent activity and record basic income or expenses. New entries stay queued here until they sync.</p>
+      <section class="card" id="unlock-card">
+        <h2>Unlock this device</h2>
+        <label for="passphrase">Device passphrase</label>
+        <input id="passphrase" type="password" autocomplete="current-password">
+        <div class="actions"><button id="unlock">Unlock offline data</button><button class="secondary" id="sync-unlock" type="button">Unlock and sync</button></div>
+        <div class="notice" id="unlock-message" role="status">Offline data is encrypted on this device. Your passphrase is never stored.</div>
+      </section>
+      <section class="hidden" id="ledger">
+        <div class="card">
+          <div class="row"><div><strong id="account-name"></strong><div class="muted" id="identity"></div><div class="muted" id="snapshot-time"></div></div><div style="text-align:right"><span class="muted">Connection</span><div id="connection"></div></div></div>
+          <div style="margin-top:14px"><strong style="font-size:12px">Balances in saved snapshot</strong><div id="account-balances"></div></div>
+          <div class="notice" id="ledger-message" role="status"></div>
+          <form id="entry-form">
+            <div class="row">
+              <div><label for="type">Type</label><select id="type"><option value="expense">Expense</option><option value="income">Income</option></select></div>
+              <div><label for="date">Date</label><input id="date" type="date" required></div>
+            </div>
+            <label for="description">Description</label><input id="description" maxlength="200" required>
+            <div class="row">
+              <div><label for="account">Account</label><select id="account" required></select></div>
+              <div><label for="category">Category</label><select id="category" required></select></div>
+            </div>
+            <label for="amount">Amount <span id="currency"></span></label><input id="amount" inputmode="decimal" autocomplete="off" placeholder="0.00" required>
+            <div class="actions"><button id="save-entry">Save on this device</button><button class="secondary" type="button" id="sync">Sync pending</button><button class="secondary" type="button" id="lock">Lock</button></div>
+          </form>
+        </div>
+        <div class="card"><h2>Pending sync</h2><div id="pending" class="muted"></div></div>
+        <div class="card"><h2>Recent activity</h2><div id="activity" class="muted"></div></div>
+        <p class="muted">Only basic income and expenses are supported offline. Transfers, receipts and entries needing exchange-rate conversion require internet. Pending entries remain encrypted until the server confirms them.</p>
+      </section>
+    </main>
+    <script src="/offline.js" defer></script>
+  </body>
+</html>

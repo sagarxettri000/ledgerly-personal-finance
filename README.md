@@ -77,18 +77,29 @@ Create an account at `/register`, then add a cash or bank account with an openin
 | Import/export | CSV preview with duplicate detection and atomic commit; formula-injection-safe export |
 | Notifications | Bill reminders, budget thresholds, goal milestones; deduplicated |
 | Auth | Registration, login, logout, password reset, email verification tokens, session revocation, brute-force limiter |
-| PWA | Installable home-screen app with a cached offline shell; financial data and writes still require internet |
+| Mobile | Android APK wrapping the hosted app, plus a passphrase-encrypted offline snapshot and queued income/expense sync |
 
 ### Install on a phone
 
-Ledgerly is delivered as an installable web app, not an APK download. On Android, open Ledgerly
-in Chrome and use **Install app** (or the browser menu's **Add to Home screen**). On iPhone or
-iPad, open it in Safari, tap **Share**, then **Add to Home Screen**. The install option is on the
-landing page and in Settings.
+The Android APK is built by the **Android APK** GitHub Actions workflow. Download
+`ledgerly-android-apk` from a successful workflow run's **Artifacts** section and install it on
+your Android device. This CI artifact is debug-signed for direct testing, not a Play Store release;
+production distribution and seamless app updates require a private release keystore configured
+outside the repository. The APK opens the hosted Ledgerly service; an internet connection is needed
+to sign in, view current server data, and use features outside the offline ledger.
 
-The installed app can open its cached offline screen, but account data, reports, and financial
-changes require an internet connection. Sensitive financial pages are deliberately not cached on
-the device, and offline changes are not queued or synchronized.
+While signed in, open **Settings → Data & privacy → Offline access on this device** and set a
+device-only passphrase to download an encrypted snapshot. Open **Offline ledger** to unlock it.
+While disconnected, you can review that snapshot and queue income or expense entries using
+existing base-currency accounts and categories. Reconnect and sign in to the same account to sync.
+The server validates every entry and uses an idempotency key so retrying does not duplicate it.
+Unconfirmed or rejected entries remain encrypted on the device and show a reason; transfers,
+receipts, non-base-currency entries, and current reports are not available offline. Ledgerly cannot
+recover the device passphrase. Keep the APK updated from a new successful workflow artifact.
+
+The existing installable PWA remains available. It shares the encrypted offline ledger, but the
+APK is a hosted-web Android wrapper, not a fully native interface. It requests no unrelated device
+permissions.
 
 ---
 

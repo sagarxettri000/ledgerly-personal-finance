@@ -68,8 +68,8 @@ test("two-user ledger journey, persistence, isolation and accessibility", async 
   await page.goto("/offline");
   await page.context().setOffline(true);
   await page.goto("/dashboard");
-  await expect(page.getByRole("heading", { name: "You're not connected" })).toBeVisible();
-  await expect(page.getByText(/doesn.t cache your financial data/i)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your private offline ledger" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Unlock offline data" })).toBeVisible();
   await page.context().setOffline(false);
 
   await page.goto("/forgot-password");
@@ -122,6 +122,33 @@ test("two-user ledger journey, persistence, isolation and accessibility", async 
   await txnDialog.getByRole("button", { name: "Save transaction" }).click();
   await expect(page.getByRole("dialog")).toBeHidden();
   await expect(page.getByText("E2E coffee").first()).toBeVisible();
+
+  // --- Encrypted offline entry survives reload and syncs once online -------
+  await page.goto("/settings");
+  await page.getByLabel("Device passphrase").fill("E2E offline device passphrase");
+  await page.getByLabel("Confirm passphrase").fill("E2E offline device passphrase");
+  await page.getByRole("button", { name: "Encrypt / refresh offline data" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Encrypted offline data is ready" })).toBeVisible();
+  await page.context().setOffline(true);
+  await page.goto("/dashboard");
+  await expect(page.getByRole("heading", { name: "Your private offline ledger" })).toBeVisible();
+  await page.getByLabel("Device passphrase").fill("E2E offline device passphrase");
+  await page.getByRole("button", { name: "Unlock offline data" }).click();
+  await page.getByLabel("Type").selectOption("expense");
+  await page.getByLabel("Account").selectOption({ label: "E2E Cash · NPR" });
+  await page.getByLabel("Category").selectOption({ label: "Food & Dining" });
+  await page.getByLabel("Description").fill("E2E offline expense");
+  await page.getByLabel("Amount").fill("12.34");
+  await page.getByRole("button", { name: "Save on this device" }).click();
+  await expect(page.getByText("E2E offline expense").first()).toBeVisible();
+  await page.reload();
+  await page.getByLabel("Device passphrase").fill("E2E offline device passphrase");
+  await page.getByRole("button", { name: "Unlock offline data" }).click();
+  await expect(page.getByText("E2E offline expense").first()).toBeVisible();
+  await page.context().setOffline(false);
+  await expect(page.getByText("Nothing waiting to sync.")).toBeVisible({ timeout: 15_000 });
+  await page.goto("/transactions");
+  await expect(page.getByText("E2E offline expense").first()).toBeVisible();
 
   // --- Analytics is reachable from navigation and renders expense reports --
   await page.getByRole("navigation", { name: "Primary" }).getByText("More").click();

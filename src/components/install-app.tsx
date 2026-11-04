@@ -74,7 +74,7 @@ export function InstallApp({ compact = false }: { compact?: boolean }) {
             <h3 className="text-[13px] font-bold text-ink">Install Ledgerly on this device</h3>
             <p className="mt-1 text-[12px] leading-relaxed text-muted">
               Add Ledgerly to your home screen for an app-like experience. The app shell opens
-              offline; viewing and changing financial data still needs an internet connection.
+              offline. Set up encrypted offline access in Settings to queue supported transactions.
             </p>
             <Button
               type="button"
@@ -87,6 +87,14 @@ export function InstallApp({ compact = false }: { compact?: boolean }) {
               {installed ? <Check size={15} aria-hidden="true" /> : <Download size={15} aria-hidden="true" />}
               {installed ? "Installed" : canPrompt ? "Install Ledgerly" : "Install or get instructions"}
             </Button>
+            <a
+              href="https://github.com/sagarxettri000/ledgerly-personal-finance/actions/workflows/android-apk.yml"
+              target="_blank"
+              rel="noreferrer"
+              className="ml-3 inline-flex h-9 items-center text-[12px] font-semibold text-sky underline"
+            >
+              Get Android APK
+            </a>
           </div>
         </div>
       ) : (
@@ -95,7 +103,7 @@ export function InstallApp({ compact = false }: { compact?: boolean }) {
             <h2 className="text-[15px] font-bold">Take Ledgerly with you</h2>
             <p className="mt-1 text-[12px] leading-relaxed text-white/80">
               Install on your phone for an app-like home-screen shortcut. The app shell opens
-              offline; financial data needs internet.
+              offline. Set up encrypted offline access to queue supported transactions.
             </p>
           </div>
           <Button
@@ -109,6 +117,14 @@ export function InstallApp({ compact = false }: { compact?: boolean }) {
             {installed ? <Check size={15} aria-hidden="true" /> : <Download size={15} aria-hidden="true" />}
             {installed ? "Installed" : canPrompt ? "Install app" : "Install"}
           </Button>
+          <a
+            href="https://github.com/sagarxettri000/ledgerly-personal-finance/actions/workflows/android-apk.yml"
+            target="_blank"
+            rel="noreferrer"
+            className="text-[12px] font-semibold text-white underline"
+          >
+            Get Android APK
+          </a>
         </div>
       )}
       {showInstructions ? (
