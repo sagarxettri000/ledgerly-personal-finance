@@ -22,10 +22,26 @@ async function login(page: import("@playwright/test").Page, email: string) {
   await page.waitForURL("**/dashboard");
 }
 
+async function submitAndWaitForReload(
+  page: import("@playwright/test").Page,
+  submit: () => Promise<void>,
+) {
+  await Promise.all([page.waitForNavigation({ waitUntil: "load" }), submit()]);
+}
+
 test("two-user ledger journey, persistence, isolation and accessibility", async ({
   page,
   browser,
 }) => {
+  const pageErrors: string[] = [];
+  const failedResponses: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  page.on("response", (response) => {
+    if (response.status() >= 500) {
+      failedResponses.push(`${response.status()} ${response.url()}`);
+    }
+  });
+
   const stamp = Date.now();
   const emailA = `e2e-a-${stamp}@example.com`;
   const emailB = `e2e-b-${stamp}@example.com`;
@@ -66,7 +82,157 @@ test("two-user ledger journey, persistence, isolation and accessibility", async 
   await expect(page.getByRole("dialog")).toBeHidden();
   await expect(page.getByText("E2E coffee").first()).toBeVisible();
 
+  // --- Analytics is reachable from navigation and renders expense reports --
+  await page.getByRole("navigation", { name: "Primary" }).getByText("More").click();
+  await page.getByRole("link", { name: "Analytics" }).click();
+  await expect(page.getByRole("heading", { name: "Analytics & reports" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Income vs spending" })).toBeVisible();
+  await expect(page.getByText("Unspecified", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: /Search transactions/ }).click();
+  const searchDialog = page.getByRole("dialog", { name: "Search" });
+  await searchDialog.getByLabel("Search query").fill("E2E coffee");
+  await expect(searchDialog.getByRole("link", { name: /E2E coffee/ })).toBeVisible();
+  await searchDialog.getByRole("link", { name: /E2E coffee/ }).click();
+  await expect(page.getByRole("heading", { name: "Journal entry" })).toBeVisible();
+
+  // --- Smoke every authenticated app section with real account data -------
+  for (const route of [
+    "/dashboard",
+    "/transactions",
+    "/accounts",
+    "/budgets",
+    "/goals",
+    "/bills",
+    "/subscriptions",
+    "/debts",
+    "/analytics",
+    "/import",
+    "/settings",
+    "/notifications",
+  ]) {
+    await page.goto(route);
+    await expect(page.getByRole("heading").first()).toBeVisible();
+    await expect(page.getByText("We hit an unexpected error")).toHaveCount(0);
+  }
+
+  // --- Exercise planning creation and the primary record actions ----------
+  await page.goto("/budgets");
+  await page.getByRole("button", { name: "New budget" }).first().click();
+  const budgetDialog = page.getByRole("dialog", { name: "Create a budget" });
+  await budgetDialog.getByLabel("Budget name").fill("E2E food budget");
+  await budgetDialog.getByRole("checkbox", { name: /Food & Dining/ }).check();
+  await budgetDialog.getByRole("textbox", { name: "Limit for Food & Dining" }).fill("500.00");
+  await submitAndWaitForReload(page, () =>
+    budgetDialog.getByRole("button", { name: "Create budget" }).click(),
+  );
+  await expect(page.getByText("E2E food budget").first()).toBeVisible();
+
+  await page.goto("/goals");
+  await page.getByRole("button", { name: "New goal" }).first().click();
+  const goalDialog = page.getByRole("dialog", { name: "Create a savings goal" });
+  await goalDialog.getByLabel("Goal name").fill("E2E travel fund");
+  await goalDialog.getByLabel("Target (NPR)").fill("2000.00");
+  await submitAndWaitForReload(page, () =>
+    goalDialog.getByRole("button", { name: "Create goal" }).click(),
+  );
+  await expect(page.getByText("E2E travel fund").first()).toBeVisible();
+  await page.getByRole("button", { name: "Contribute" }).click();
+  const contributionDialog = page.getByRole("dialog", { name: "Add to E2E travel fund" });
+  await contributionDialog.getByLabel("Amount (NPR)").fill("100.00");
+  await submitAndWaitForReload(page, () =>
+    contributionDialog.getByRole("button", { name: "Save contribution" }).click(),
+  );
+  await expect(page.getByText("E2E travel fund").first()).toBeVisible();
+
+  await page.goto("/bills");
+  await page.getByRole("button", { name: "Add bill" }).first().click();
+  const billDialog = page.getByRole("dialog", { name: "Add a bill" });
+  await billDialog.getByLabel("Bill name").fill("E2E utility");
+  await billDialog.getByLabel("Amount (NPR)").fill("250.00");
+  await submitAndWaitForReload(page, () =>
+    billDialog.getByRole("button", { name: "Add bill" }).click(),
+  );
+  await expect(page.getByText("E2E utility").first()).toBeVisible();
+  await page.getByRole("button", { name: "Mark paid" }).click();
+  const paymentDialog = page.getByRole("dialog", { name: "Pay E2E utility" });
+  await paymentDialog.getByLabel("Paid from").selectOption({ label: "E2E Cash (NPR)" });
+  await submitAndWaitForReload(page, () =>
+    paymentDialog.getByRole("button", { name: "Record payment" }).click(),
+  );
+  await expect(page.getByText("E2E utility").first()).toBeVisible();
+  await expect(page.getByText("Paid", { exact: true }).first()).toBeVisible();
+
+  await page.goto("/subscriptions");
+  await page.getByRole("button", { name: "Add subscription" }).click();
+  const subscriptionDialog = page.getByRole("dialog", { name: "Add a subscription" });
+  await subscriptionDialog.getByLabel("Name").fill("E2E streaming");
+  await subscriptionDialog.getByLabel("Amount (NPR)").fill("125.00");
+  await submitAndWaitForReload(page, () =>
+    subscriptionDialog.getByRole("button", { name: "Add subscription" }).click(),
+  );
+  await expect(page.getByText("E2E streaming").first()).toBeVisible();
+  await page.getByRole("button", { name: "Pause" }).click();
+  await submitAndWaitForReload(page, () =>
+    page.getByRole("dialog").getByRole("button", { name: "Confirm" }).click(),
+  );
+  await expect(page.getByText("paused", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Resume" }).click();
+  await submitAndWaitForReload(page, () =>
+    page.getByRole("dialog").getByRole("button", { name: "Confirm" }).click(),
+  );
+  await expect(page.getByText("active", { exact: true }).first()).toBeVisible();
+
+  await page.goto("/debts");
+  await page.getByRole("button", { name: "Add debt" }).click();
+  const debtDialog = page.getByRole("dialog", { name: "Add a debt or loan" });
+  await debtDialog.getByLabel("Name").fill("E2E small loan");
+  await debtDialog.getByLabel("Original principal (NPR)").fill("1000.00");
+  await debtDialog.getByLabel("Annual interest rate (%)").fill("0");
+  await debtDialog.getByLabel("Monthly payment").fill("100.00");
+  await submitAndWaitForReload(page, () =>
+    debtDialog.getByRole("button", { name: "Add debt" }).click(),
+  );
+  await expect(page.getByText("E2E small loan").first()).toBeVisible();
+  await page.getByRole("button", { name: "Record payment" }).click();
+  const debtPaymentDialog = page.getByRole("dialog", { name: "Record payment — E2E small loan" });
+  await debtPaymentDialog.getByLabel("Amount (NPR)").fill("100.00");
+  await submitAndWaitForReload(page, () =>
+    debtPaymentDialog.getByRole("button", { name: "Record payment" }).click(),
+  );
+  await expect(page.getByText("1 recorded payment")).toBeVisible();
+
+  await page.goto("/import");
+  await page.getByLabel("…or paste CSV contents").fill(
+    "date,description,amount,type,category\n2026-11-02,E2E CSV income,50.00,income,Salary",
+  );
+  await page.getByRole("button", { name: "Preview import" }).click();
+  await expect(page.getByText("Import preview")).toBeVisible();
+  await submitAndWaitForReload(page, () =>
+    page.getByRole("button", { name: "Import 1 transaction" }).click(),
+  );
+  await page.goto("/transactions");
+  await expect(page.getByText("E2E CSV income").first()).toBeVisible();
+
+  await page.goto("/settings");
+  await page.getByLabel("Full name").fill("E2E User A Updated");
+  await page.getByRole("button", { name: "Save profile" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Profile updated." })).toBeVisible();
+  await page.getByLabel("Bill reminders and overdue warnings").uncheck();
+  await page.getByRole("button", { name: "Save preferences" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Notification preferences saved." }),
+  ).toBeVisible();
+
+  await page.goto("/notifications");
+  const markRead = page.getByRole("button", { name: "Mark all read" });
+  if (await markRead.count()) {
+    await markRead.click();
+    await expect(markRead).toHaveCount(0);
+  }
+
   // --- Journal is balanced and transaction detail is reachable ------------
+  await page.goto("/dashboard");
   await page.getByRole("link", { name: /E2E coffee/ }).first().click();
   await page.waitForURL(/\/transactions\/[0-9a-f-]+$/);
   const transactionUrl = page.url();
@@ -121,6 +287,8 @@ test("two-user ledger journey, persistence, isolation and accessibility", async 
     serious,
     serious.map((violation) => `${violation.id}: ${violation.help}`).join("\n"),
   ).toEqual([]);
+  expect(pageErrors).toEqual([]);
+  expect(failedResponses).toEqual([]);
 
   await contextB.close();
 });

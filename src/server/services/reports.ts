@@ -331,7 +331,7 @@ export async function getAnalytics(
             where user_id = ${userId} and status = 'posted' and type = 'expense'
               and occurred_on >= ${monthStart} and occurred_on <= ${monthEnd}
             group by coalesce(nullif(trim(merchant), ''), 'Unspecified')
-            order by totalMinor desc
+            order by sum(base_amount_minor) desc
             limit 6`,
       ),
       queryRows<{ month: string; total: number }>(

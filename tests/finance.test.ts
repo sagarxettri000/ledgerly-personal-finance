@@ -17,7 +17,7 @@ import {
   listSubscriptions,
 } from "@/server/services/subscriptions";
 import { amortize, createDebt, listDebts, recordDebtPayment } from "@/server/services/debts";
-import { getDashboard, getNetWorth } from "@/server/services/reports";
+import { getAnalytics, getDashboard, getNetWorth } from "@/server/services/reports";
 import { findLedgerProblems } from "@/server/services/ledger";
 import { commitImport, csvCell, exportTransactionsCsv, previewImport, toCsv } from "@/server/services/csv";
 import { upsertRate } from "@/server/services/fx";
@@ -414,9 +414,20 @@ describe("reports and isolation", () => {
       type: "expense",
       occurredOn: today,
       description: "Food",
+      merchant: "Cafe",
       accountId: cash,
       categoryId: ctx.foodCategoryId,
       amountMinor: 20_000,
+    });
+    await createTransaction(ctx.db, {
+      userId: ctx.userId,
+      type: "expense",
+      occurredOn: today,
+      description: "Market groceries",
+      merchant: "Market",
+      accountId: cash,
+      categoryId: ctx.foodCategoryId,
+      amountMinor: 30_000,
     });
     await createTransaction(ctx.db, {
       userId: ctx.userId,
@@ -430,15 +441,19 @@ describe("reports and isolation", () => {
 
     let dashboard = await getDashboard(ctx.db, ctx.userId, "Asia/Kathmandu");
     expect(dashboard.incomeMinor).toBe(50_000);
-    expect(dashboard.expenseMinor).toBe(20_000);
-    expect(dashboard.netMinor).toBe(30_000);
+    expect(dashboard.expenseMinor).toBe(50_000);
+    expect(dashboard.netMinor).toBe(0);
     expect(dashboard.transferMinor).toBe(10_000);
-    expect(dashboard.netWorth.netMinor).toBe(130_000);
+    expect(dashboard.netWorth.netMinor).toBe(100_000);
+
+    const analytics = await getAnalytics(ctx.db, ctx.userId, "Asia/Kathmandu");
+    expect(analytics.topMerchants.map((row) => row.merchant)).toEqual(["Market", "Cafe"]);
+    expect(analytics.topMerchants.map((row) => row.totalMinor)).toEqual([30_000, 20_000]);
 
     await voidTransaction(ctx.db, { userId: ctx.userId, transactionId: expense.transactionId });
     dashboard = await getDashboard(ctx.db, ctx.userId, "Asia/Kathmandu");
-    expect(dashboard.expenseMinor).toBe(0);
-    expect(dashboard.netWorth.netMinor).toBe(150_000);
+    expect(dashboard.expenseMinor).toBe(30_000);
+    expect(dashboard.netWorth.netMinor).toBe(120_000);
     expect(await findLedgerProblems(ctx.db, ctx.userId)).toEqual([]);
   });
 
