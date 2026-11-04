@@ -3,7 +3,6 @@ import { getDb } from "@/server/db/client";
 import { getProfile } from "@/server/services/users";
 import { listNotifications, syncNotifications } from "@/server/services/notifications";
 import { AppHeader } from "@/components/app-header";
-import { ServiceWorkerRegister } from "@/components/service-worker";
 import { todayIn } from "@/lib/dates";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
@@ -18,7 +17,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
   return (
     <div className="min-h-dvh bg-canvas pb-24 lg:pb-10">
-      <ServiceWorkerRegister />
       <AppHeader
         displayName={profile?.fullName ?? user.displayName}
         email={user.email}

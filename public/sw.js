@@ -5,14 +5,21 @@
  * responses are never cached: this build deliberately offers a safe read-only
  * offline shell rather than pretending offline editing works.
  */
-const VERSION = "ledgerly-shell-v1";
+const VERSION = "ledgerly-shell-v2";
 const OFFLINE_URL = "/offline";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(VERSION)
-      .then((cache) => cache.addAll([OFFLINE_URL, "/icon.svg"]))
+      .then((cache) =>
+        cache.addAll([
+          OFFLINE_URL,
+          "/icon.svg",
+          "/icons/ledgerly-192.png",
+          "/icons/ledgerly-512.png",
+        ]),
+      )
       .then(() => self.skipWaiting()),
   );
 });

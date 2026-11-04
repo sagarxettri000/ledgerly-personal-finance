@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Manrope } from "next/font/google";
 import "./globals.css";
+import { ServiceWorkerRegister } from "@/components/service-worker";
 
 const manrope = Manrope({
   subsets: ["latin"],
@@ -21,8 +22,11 @@ export const metadata: Metadata = {
   appleWebApp: { capable: true, title: "Ledgerly", statusBarStyle: "default" },
   formatDetection: { telephone: false },
   icons: {
-    icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
-    apple: [{ url: "/icon.svg", type: "image/svg+xml" }],
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/icons/ledgerly-192.png", type: "image/png", sizes: "192x192" },
+    ],
+    apple: [{ url: "/icons/ledgerly-192.png", type: "image/png", sizes: "192x192" }],
   },
 };
 
@@ -37,6 +41,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" className={manrope.variable}>
       <body>
+        <ServiceWorkerRegister />
         <a
           href="#main"
           className="sr-only sr-only-focusable"

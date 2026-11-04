@@ -47,6 +47,31 @@ test("two-user ledger journey, persistence, isolation and accessibility", async 
   const emailB = `e2e-b-${stamp}@example.com`;
   const baseURL = new URL("http://127.0.0.1:3100").origin;
 
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: /^Install/ }).first()).toBeVisible();
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await expect
+    .poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller)))
+    .toBe(true);
+  const manifest = await page.request.get("/manifest.webmanifest");
+  expect(manifest.ok()).toBeTruthy();
+  const manifestContent = await manifest.json();
+  expect(manifestContent.display).toBe("standalone");
+  expect(manifestContent.icons).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ src: "/icons/ledgerly-192.png", sizes: "192x192" }),
+      expect.objectContaining({ src: "/icons/ledgerly-512.png", sizes: "512x512" }),
+    ]),
+  );
+  await page.goto("/offline");
+  await page.context().setOffline(true);
+  await page.goto("/dashboard");
+  await expect(page.getByRole("heading", { name: "You're not connected" })).toBeVisible();
+  await expect(page.getByText(/doesn.t cache your financial data/i)).toBeVisible();
+  await page.context().setOffline(false);
+
   await page.goto("/forgot-password");
   await expect(page.getByRole("status")).toContainText(
     "Password reset is temporarily unavailable",
@@ -239,6 +264,7 @@ test("two-user ledger journey, persistence, isolation and accessibility", async 
   await expect(
     page.getByRole("status").filter({ hasText: "Notification preferences saved." }),
   ).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Install/ }).first()).toBeVisible();
 
   await page.goto("/notifications");
   const markRead = page.getByRole("button", { name: "Mark all read" });

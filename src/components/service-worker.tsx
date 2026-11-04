@@ -7,8 +7,8 @@ export function ServiceWorkerRegister() {
     if (process.env.NODE_ENV !== "production") return;
     if (!("serviceWorker" in navigator)) return;
     const register = () => {
-      navigator.serviceWorker.register("/sw.js").catch(() => {
-        // Registration failure is non-fatal; the app works online.
+      navigator.serviceWorker.register("/sw.js").catch((error: unknown) => {
+        console.error("Could not register Ledgerly offline support", error);
       });
     };
     if (document.readyState === "complete") register();

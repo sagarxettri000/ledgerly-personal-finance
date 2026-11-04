@@ -12,6 +12,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { ButtonLink } from "@/components/ui";
+import { InstallApp } from "@/components/install-app";
 import { formatMoney } from "@/lib/money";
 
 const DEMO = {
@@ -118,6 +119,9 @@ export default function LandingPage() {
                 </li>
               ))}
             </ul>
+            <div className="mt-7">
+              <InstallApp compact />
+            </div>
           </div>
 
           <div className="relative">

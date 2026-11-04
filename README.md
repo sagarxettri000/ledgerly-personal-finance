@@ -77,7 +77,18 @@ Create an account at `/register`, then add a cash or bank account with an openin
 | Import/export | CSV preview with duplicate detection and atomic commit; formula-injection-safe export |
 | Notifications | Bill reminders, budget thresholds, goal milestones; deduplicated |
 | Auth | Registration, login, logout, password reset, email verification tokens, session revocation, brute-force limiter |
-| PWA | Manifest and a static-asset service worker with an offline shell; no offline writes |
+| PWA | Installable home-screen app with a cached offline shell; financial data and writes still require internet |
+
+### Install on a phone
+
+Ledgerly is delivered as an installable web app, not an APK download. On Android, open Ledgerly
+in Chrome and use **Install app** (or the browser menu's **Add to Home screen**). On iPhone or
+iPad, open it in Safari, tap **Share**, then **Add to Home Screen**. The install option is on the
+landing page and in Settings.
+
+The installed app can open its cached offline screen, but account data, reports, and financial
+changes require an internet connection. Sensitive financial pages are deliberately not cached on
+the device, and offline changes are not queued or synchronized.
 
 ---
 
