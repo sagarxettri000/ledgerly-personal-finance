@@ -3,8 +3,7 @@ import Link from "next/link";
 import { Bell, CheckCheck } from "lucide-react";
 import { requireUser } from "@/server/auth/guards";
 import { getDb } from "@/server/db/client";
-import { listNotifications, syncNotifications } from "@/server/services/notifications";
-import { todayIn } from "@/lib/dates";
+import { listNotifications } from "@/server/services/notifications";
 import { Button, Card, EmptyState, PageHeader } from "@/components/ui";
 import { markNotificationsReadAction } from "@/server/actions/settings";
 
@@ -13,7 +12,6 @@ export const metadata: Metadata = { title: "Notifications" };
 export default async function NotificationsPage() {
   const user = await requireUser();
   const db = await getDb();
-  await syncNotifications(db, user.userId, todayIn(user.timezone), user.baseCurrency);
   const { rows, unread } = await listNotifications(db, user.userId, 50);
 
   return (
@@ -82,8 +80,8 @@ export default async function NotificationsPage() {
       )}
 
       <p className="mt-4 text-[11px] leading-relaxed text-faint">
-        In this build notifications are generated when you open the app, not by a background worker.
-        A scheduled job can call the same generator without changing the data model.
+        Notifications are saved to your account, so the same reminders appear on every device
+        where you sign in. Reminders refresh whenever you use the app.
       </p>
     </div>
   );

@@ -17,7 +17,6 @@ import { getDb } from "@/server/db/client";
 import { getDashboard } from "@/server/services/reports";
 import { listCategories } from "@/server/services/users";
 import { listAccounts } from "@/server/services/accounts";
-import { syncNotifications } from "@/server/services/notifications";
 import { daysBetween, formatDate, relativeDayLabel } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { Badge, ButtonLink, Card, EmptyState, Progress, SectionHeading } from "@/components/ui";
@@ -38,7 +37,6 @@ export default async function DashboardPage() {
   const user = await requireUser();
   const db = await getDb();
   const data = await getDashboard(db, user.userId, user.timezone);
-  await syncNotifications(db, user.userId, data.today, data.baseCurrency);
 
   const [accountRows, categoryRows] = await Promise.all([
     listAccounts(db, user.userId),

@@ -1,13 +1,15 @@
 import { requireUser } from "@/server/auth/guards";
 import { getDb } from "@/server/db/client";
 import { getProfile } from "@/server/services/users";
-import { listNotifications } from "@/server/services/notifications";
+import { listNotifications, syncNotifications } from "@/server/services/notifications";
 import { AppHeader } from "@/components/app-header";
 import { ServiceWorkerRegister } from "@/components/service-worker";
+import { todayIn } from "@/lib/dates";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireUser();
   const db = await getDb();
+  await syncNotifications(db, user.userId, todayIn(user.timezone), user.baseCurrency);
   const [profile, notificationSummary] = await Promise.all([
     getProfile(db, user.userId),
     listNotifications(db, user.userId, 1),

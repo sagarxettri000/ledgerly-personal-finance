@@ -223,7 +223,7 @@ export default async function SettingsPage() {
         <Card id="notifications">
           <SectionHeading
             title="Notifications"
-            subtitle="Notifications are derived when you open the app. Duplicate reminders are suppressed."
+            subtitle="In-app reminders sync across devices when you use Ledgerly. Duplicate reminders are suppressed."
           />
           <div className="mt-4">
             <FormShell action={updateNotificationPreferencesAction} submitLabel="Save preferences" closeOnSuccess={false}>

@@ -32,6 +32,7 @@ import { upsertRate } from "@/server/services/fx";
 import { todayIn } from "@/lib/dates";
 import { resetUserFinanceData } from "@/server/services/reset";
 import { deleteUserAccount } from "@/server/services/account-deletion";
+import { listNotifications, syncNotifications } from "@/server/services/notifications";
 
 let ctx: TestContext;
 
@@ -212,6 +213,29 @@ describe("financial data reset", () => {
       .from(auditLogs)
       .where(and(eq(auditLogs.userId, ctx.userId), eq(auditLogs.action, "user.finances_reset")));
     expect(resetEvents).toHaveLength(1);
+  });
+});
+
+describe("notifications", () => {
+  it("creates bill reminders once and keeps them available to the signed-in account", async () => {
+    await createBill(ctx.db, {
+      userId: ctx.userId,
+      name: "Internet",
+      amountMinor: 4_500,
+      currency: "NPR",
+      dueDate: "2026-07-12",
+      recurrence: "none",
+      categoryId: ctx.foodCategoryId,
+    });
+
+    await syncNotifications(ctx.db, ctx.userId, "2026-07-10", "NPR");
+    await syncNotifications(ctx.db, ctx.userId, "2026-07-10", "NPR");
+
+    const { rows, unread } = await listNotifications(ctx.db, ctx.userId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.title).toBe("Internet is due soon");
+    expect(rows[0]?.href).toBe("/bills");
+    expect(unread).toBe(1);
   });
 });
 

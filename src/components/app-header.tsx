@@ -30,10 +30,11 @@ const PRIMARY = [
 
 const MORE = [
   { href: "/goals", label: "Savings goals", icon: Target },
-  { href: "/bills", label: "Bills", icon: Receipt },
+  { href: "/bills", label: "Upcoming bills", icon: Receipt },
   { href: "/subscriptions", label: "Subscriptions", icon: CreditCard },
   { href: "/debts", label: "Debts & loans", icon: PiggyBank },
   { href: "/analytics", label: "Analytics", icon: TrendingUp },
+  { href: "/notifications", label: "Notifications", icon: Bell },
   { href: "/import", label: "Import & export", icon: FileUp },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
@@ -43,7 +44,6 @@ const MOBILE_TABS = [
   { href: "/transactions", label: "Activity", icon: ArrowLeftRight },
   { href: "/accounts", label: "Accounts", icon: Landmark },
   { href: "/budgets", label: "Budgets", icon: Wallet },
-  { href: "/settings", label: "More", icon: Settings },
 ];
 
 export function AppHeader({
@@ -193,7 +193,7 @@ export function AppHeader({
         <ul className="mx-auto flex max-w-lg items-stretch justify-between px-2 py-1.5">
           {MOBILE_TABS.map((tab) => {
             const Icon = tab.icon;
-            const active = tab.href === "/settings" ? pathname === "/settings" : isActive(tab.href);
+            const active = isActive(tab.href);
             return (
               <li key={tab.href} className="flex-1">
                 <Link
@@ -217,6 +217,52 @@ export function AppHeader({
               </li>
             );
           })}
+          <li className="flex-1">
+            <details className="group relative">
+              <summary
+                className={cn(
+                  "flex min-h-12 cursor-pointer list-none flex-col items-center justify-center gap-1 rounded-xl px-1 py-1 text-[10px] font-semibold [&::-webkit-details-marker]:hidden",
+                  MORE.some((item) => isActive(item.href)) ? "text-navy" : "text-muted",
+                )}
+              >
+                <span
+                  className={cn(
+                    "flex h-7 w-10 items-center justify-center rounded-full",
+                    MORE.some((item) => isActive(item.href)) && "bg-sky-soft",
+                  )}
+                >
+                  <Settings size={18} aria-hidden="true" />
+                </span>
+                More
+              </summary>
+              <div className="absolute bottom-full right-0 mb-2 max-h-[min(70dvh,28rem)] w-60 overflow-y-auto rounded-2xl border border-line bg-white p-2 text-ink shadow-float">
+                <ul>
+                  {MORE.map((item) => {
+                    const ItemIcon = item.icon;
+                    return (
+                      <li key={item.href}>
+                        <Link
+                          href={item.href}
+                          className={cn(
+                            "flex min-h-11 items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium hover:bg-canvas",
+                            isActive(item.href) && "bg-sky-soft text-navy",
+                          )}
+                        >
+                          <ItemIcon size={16} aria-hidden="true" className="text-muted" />
+                          {item.label}
+                          {item.href === "/notifications" && unread > 0 ? (
+                            <span className="ml-auto rounded-full bg-sky-soft px-2 py-0.5 text-[10px] font-bold text-navy">
+                              {unread > 9 ? "9+" : unread}
+                            </span>
+                          ) : null}
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            </details>
+          </li>
         </ul>
       </nav>
     </>

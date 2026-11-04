@@ -1,6 +1,7 @@
 "use server";
 
 import { randomUUID } from "node:crypto";
+import { revalidatePath } from "next/cache";
 import { sql } from "drizzle-orm";
 import { getDb, queryRows } from "@/server/db/client";
 import { requireActionUser } from "@/server/auth/guards";
@@ -101,12 +102,18 @@ export async function resetFinancialDataAction(
 export async function markNotificationsReadAction(): Promise<void> {
   const user = await requireActionUser();
   await markAllNotificationsRead(await getDb(), user.userId);
+  revalidatePath("/notifications");
+  revalidatePath("/", "layout");
 }
 
 export async function markNotificationReadAction(formData: FormData): Promise<void> {
   const user = await requireActionUser();
   const id = str(formData, "notificationId");
-  if (id) await markNotificationRead(await getDb(), user.userId, id);
+  if (id) {
+    await markNotificationRead(await getDb(), user.userId, id);
+    revalidatePath("/notifications");
+    revalidatePath("/", "layout");
+  }
 }
 
 export interface ImportPreviewResult {

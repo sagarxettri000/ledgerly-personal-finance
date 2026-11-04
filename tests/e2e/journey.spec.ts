@@ -284,6 +284,10 @@ test("two-user ledger journey, persistence, isolation and accessibility", async 
   // --- Responsive: no horizontal scroll at 320px ---------------------------
   await page.setViewportSize({ width: 320, height: 720 });
   await page.goto("/accounts");
+  const mobileNav = page.getByRole("navigation", { name: "Mobile" });
+  await mobileNav.getByText("More", { exact: true }).click();
+  await expect(mobileNav.getByRole("link", { name: "Upcoming bills" })).toBeVisible();
+  await expect(mobileNav.getByRole("link", { name: "Notifications" })).toBeVisible();
   const viewport = await page.evaluate(() => ({
     clientWidth: document.documentElement.clientWidth,
     scrollWidth: document.documentElement.scrollWidth,
