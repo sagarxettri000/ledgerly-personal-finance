@@ -88,9 +88,8 @@ export function InstallApp({ compact = false }: { compact?: boolean }) {
               {installed ? "Installed" : canPrompt ? "Install Ledgerly" : "Install or get instructions"}
             </Button>
             <a
-              href="https://github.com/sagarxettri000/ledgerly-personal-finance/actions/workflows/android-apk.yml"
-              target="_blank"
-              rel="noreferrer"
+              href="/downloads/ledgerly-android.apk"
+              download="ledgerly-android.apk"
               className="ml-3 inline-flex h-9 items-center text-[12px] font-semibold text-sky underline"
             >
               Get Android APK
@@ -118,9 +117,8 @@ export function InstallApp({ compact = false }: { compact?: boolean }) {
             {installed ? "Installed" : canPrompt ? "Install app" : "Install"}
           </Button>
           <a
-            href="https://github.com/sagarxettri000/ledgerly-personal-finance/actions/workflows/android-apk.yml"
-            target="_blank"
-            rel="noreferrer"
+            href="/downloads/ledgerly-android.apk"
+            download="ledgerly-android.apk"
             className="text-[12px] font-semibold text-white underline"
           >
             Get Android APK

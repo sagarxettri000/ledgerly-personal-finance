@@ -81,12 +81,12 @@ Create an account at `/register`, then add a cash or bank account with an openin
 
 ### Install on a phone
 
-The Android APK is built by the **Android APK** GitHub Actions workflow. Download
-`ledgerly-android-apk` from a successful workflow run's **Artifacts** section and install it on
-your Android device. This CI artifact is debug-signed for direct testing, not a Play Store release;
-production distribution and seamless app updates require a private release keystore configured
-outside the repository. The APK opens the hosted Ledgerly service; an internet connection is needed
-to sign in, view current server data, and use features outside the offline ledger.
+Download the Android APK directly from the **Get Android APK** link on the landing page or in
+Settings. The **Android APK** GitHub Actions workflow also publishes a build artifact for
+maintainers. This APK is debug-signed for direct testing, not a Play Store release; production
+distribution and seamless app updates require a private release keystore configured outside the
+repository. The APK opens the hosted Ledgerly service; an internet connection is needed to sign in,
+view current server data, and use features outside the offline ledger.
 
 While signed in, open **Settings → Data & privacy → Offline access on this device** and set a
 device-only passphrase to download an encrypted snapshot. Open **Offline ledger** to unlock it.
