@@ -44,6 +44,7 @@ const MOBILE_TABS = [
   { href: "/transactions", label: "Activity", icon: ArrowLeftRight },
   { href: "/accounts", label: "Accounts", icon: Landmark },
   { href: "/budgets", label: "Budgets", icon: Wallet },
+  { href: "/bills", label: "Bills", icon: Receipt },
 ];
 
 export function AppHeader({

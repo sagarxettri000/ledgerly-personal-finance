@@ -285,6 +285,7 @@ test("two-user ledger journey, persistence, isolation and accessibility", async 
   await page.setViewportSize({ width: 320, height: 720 });
   await page.goto("/accounts");
   const mobileNav = page.getByRole("navigation", { name: "Mobile" });
+  await expect(mobileNav.getByRole("link", { name: "Bills" })).toBeVisible();
   await mobileNav.getByText("More", { exact: true }).click();
   await expect(mobileNav.getByRole("link", { name: "Upcoming bills" })).toBeVisible();
   await expect(mobileNav.getByRole("link", { name: "Notifications" })).toBeVisible();
