@@ -34,6 +34,12 @@ export async function GET(): Promise<Response> {
     console.error("Database health check failed", {
       name: error instanceof Error ? error.name : "UnknownError",
       code,
+      message:
+        error instanceof Error
+          ? error.message.replace(/postgres(?:ql)?:\/\/[^\s"'<>]+/gi, "postgresql://[redacted]").slice(0, 160)
+          : "Unknown database error",
+      hasDatabaseUrl: Boolean(process.env.DATABASE_URL?.trim()),
+      hasUnpooledUrl: Boolean(process.env.DATABASE_URL_UNPOOLED?.trim()),
     });
     return Response.json(
       { status: "error", database: "unreachable", timestamp: new Date().toISOString() },
