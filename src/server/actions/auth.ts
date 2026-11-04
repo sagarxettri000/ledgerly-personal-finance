@@ -25,6 +25,7 @@ import {
   sessionCookieOptions,
 } from "@/server/auth/session";
 import { requireActionUser } from "@/server/auth/guards";
+import { isEmailDeliveryConfigured, sendPasswordResetEmail } from "@/server/email";
 import { errorState, successState, type ActionState } from "./types";
 
 const emailSchema = z.string().trim().toLowerCase().email("Enter a valid email address");
@@ -198,6 +199,12 @@ export async function requestPasswordResetAction(
   const parsed = emailSchema.safeParse(emailRaw);
   if (!parsed.success) return errorState("Enter a valid email address.");
 
+  const showDevelopmentLink =
+    process.env.NODE_ENV !== "production" && process.env.DEV_SHOW_AUTH_LINKS === "1";
+  if (!isEmailDeliveryConfigured() && !showDevelopmentLink) {
+    return errorState("Password reset email is temporarily unavailable. Please try again later.");
+  }
+
   const db = await getDb();
   const [user] = await db
     .select({ id: users.id })
@@ -208,9 +215,10 @@ export async function requestPasswordResetAction(
   // Always report success to avoid revealing which emails are registered.
   if (user) {
     const token = randomBytes(32).toString("base64url");
+    const tokenId = randomBytes(16).toString("hex");
     await db.insert(authTokens)
       .values({
-        id: randomBytes(16).toString("hex"),
+        id: tokenId,
         userId: user.id,
         type: "reset_password",
         tokenHash: hashToken(token),
@@ -223,8 +231,18 @@ export async function requestPasswordResetAction(
       entityType: "user",
       entityId: user.id,
     });
-    if (process.env.NODE_ENV !== "production") {
+    if (showDevelopmentLink) {
       console.info(`[auth] password reset link: /reset-password?token=${token}`);
+    } else {
+      try {
+        await sendPasswordResetEmail({ email: parsed.data, token });
+      } catch (error) {
+        await db.update(authTokens).set({ usedAt: Date.now() }).where(eq(authTokens.id, tokenId));
+        console.error("[auth] Password reset email delivery failed", {
+          error: error instanceof Error ? error.message : "Unknown email delivery error",
+        });
+        return errorState("We couldn't send the reset email. Please try again later.");
+      }
     }
   }
 
@@ -439,4 +457,3 @@ export async function deleteAccountAction(
   store.delete(SESSION_COOKIE);
   redirect("/login?deleted=1");
 }
-

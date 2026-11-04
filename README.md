@@ -117,15 +117,19 @@ docs/                  Architecture, rules, operations
 
 ## Environment variables
 
-See `.env.example`. Only four are read, all optional in development:
+See `.env.example` for the supported settings. Email provider credentials are needed only to send
+password reset messages:
 
 | Name | Default | Notes |
 | --- | --- | --- |
 | `DATABASE_PATH` | `./data/ledgerly-pg` | Local PGlite data directory (ignored by git) |
 | `DATABASE_URL` | unset | Optional PostgreSQL connection string; takes precedence over PGlite |
 | `UPLOAD_DIR` | `./data/uploads` | Private receipts directory |
+| `APP_URL` | local URL in development | Public origin used to build password reset links |
+| `RESEND_API_KEY` | unset | Optional; enables transactional password reset email through Resend |
+| `RESEND_FROM_EMAIL` | unset | Sender address on a domain verified with Resend |
 | `SESSION_TTL_DAYS` | `30` | Session lifetime |
-| `DEV_SHOW_AUTH_LINKS` | `1` | Surfaces auth tokens in development logs |
+| `DEV_SHOW_AUTH_LINKS` | `1` | Shows reset links in local development logs when email is unconfigured |
 
 No secret is required to run locally, and no credential is committed.
 
@@ -139,8 +143,9 @@ No secret is required to run locally, and no credential is committed.
 - **No hosted Postgres verification.** The schema and runtime support PostgreSQL, but this
   environment has only verified the PGlite PostgreSQL engine; no managed PostgreSQL service has
   been provisioned.
-- **No email delivery.** Verification and reset tokens are created and stored, but not emailed.
-  In development the reset link is written to the server log.
+- **Email delivery requires configuration.** Password reset emails use Resend when
+  `RESEND_API_KEY` and `RESEND_FROM_EMAIL` are set. Configure a verified sender domain before
+  enabling delivery in production. Email verification messages are not yet sent.
 - **Notifications are pull-based.** They are generated when the app is opened; no cron worker runs.
 - **No MFA.** Session management and password change are implemented; TOTP is not.
 - **Limited browser automation.** Playwright covers one critical two-user ledger/isolation journey,

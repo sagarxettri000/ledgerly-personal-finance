@@ -31,6 +31,16 @@ test("two-user ledger journey, persistence, isolation and accessibility", async 
   const emailB = `e2e-b-${stamp}@example.com`;
   const baseURL = new URL("http://127.0.0.1:3100").origin;
 
+  await page.goto("/forgot-password");
+  await expect(page.getByRole("status")).toContainText(
+    "Password reset is temporarily unavailable",
+  );
+  await page.getByLabel("Email address").fill(emailA);
+  await page.getByRole("button", { name: "Send reset link" }).click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Password reset email is temporarily unavailable" }),
+  ).toBeVisible();
+
   // --- User A: register and create a real account -------------------------
   await register(page, "E2E User A", emailA);
 
