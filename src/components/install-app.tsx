@@ -73,8 +73,8 @@ export function InstallApp({ compact = false }: { compact?: boolean }) {
           <div className="min-w-0 flex-1">
             <h3 className="text-[13px] font-bold text-ink">Install Ledgerly on this device</h3>
             <p className="mt-1 text-[12px] leading-relaxed text-muted">
-              Add Ledgerly to your home screen for an app-like experience. The app shell opens
-              offline. Set up encrypted offline access in Settings to queue supported transactions.
+              Add Ledgerly to your home screen as a web app, or download the separate native Android
+              app below. The native app securely queues supported transactions while offline.
             </p>
             <Button
               type="button"
@@ -92,7 +92,7 @@ export function InstallApp({ compact = false }: { compact?: boolean }) {
               download="ledgerly-android.apk"
               className="ml-3 inline-flex h-9 items-center text-[12px] font-semibold text-sky underline"
             >
-              Get Android APK
+              Get native Android APK
             </a>
           </div>
         </div>
@@ -101,8 +101,8 @@ export function InstallApp({ compact = false }: { compact?: boolean }) {
           <div>
             <h2 className="text-[15px] font-bold">Take Ledgerly with you</h2>
             <p className="mt-1 text-[12px] leading-relaxed text-white/80">
-              Install on your phone for an app-like home-screen shortcut. The app shell opens
-              offline. Set up encrypted offline access to queue supported transactions.
+              Install the web app as a home-screen shortcut, or download the separate native
+              Android app below for encrypted offline transaction queuing.
             </p>
           </div>
           <Button
@@ -121,7 +121,7 @@ export function InstallApp({ compact = false }: { compact?: boolean }) {
             download="ledgerly-android.apk"
             className="text-[12px] font-semibold text-white underline"
           >
-            Get Android APK
+            Get native Android APK
           </a>
         </div>
       )}

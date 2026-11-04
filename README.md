@@ -77,29 +77,29 @@ Create an account at `/register`, then add a cash or bank account with an openin
 | Import/export | CSV preview with duplicate detection and atomic commit; formula-injection-safe export |
 | Notifications | Bill reminders, budget thresholds, goal milestones; deduplicated |
 | Auth | Registration, login, logout, password reset, email verification tokens, session revocation, brute-force limiter |
-| Mobile | Android APK wrapping the hosted app, plus a passphrase-encrypted offline snapshot and queued income/expense sync |
+| Android | Native Kotlin/Jetpack Compose client with secure sign-in, encrypted offline snapshots, queued income/expense entries, and background sync |
 
 ### Install on a phone
 
-Download the Android APK directly from the **Get Android APK** link on the landing page or in
-Settings. The **Android APK** GitHub Actions workflow also publishes a build artifact for
-maintainers. This APK is debug-signed for direct testing, not a Play Store release; production
-distribution and seamless app updates require a private release keystore configured outside the
-repository. The APK opens the hosted Ledgerly service; an internet connection is needed to sign in,
-view current server data, and use features outside the offline ledger.
+The Android client is a native Kotlin/Jetpack Compose app, not a WebView. It supports account
+registration and sign-in, a dashboard, linked account and transaction views, and recording income
+or expenses. Download the tested debug APK from the **Get Android APK** link on the landing page
+or in Settings. The **Android APK** GitHub Actions workflow runs native unit tests, publishes a
+debug APK artifact, and updates `/downloads/ledgerly-android.apk` after a successful build on
+`main`. Debug builds are for direct testing, not Play Store distribution; a release keystore and
+signed Android App Bundle are required for Play Store submission.
 
-While signed in, open **Settings → Data & privacy → Offline access on this device** and set a
-device-only passphrase to download an encrypted snapshot. Open **Offline ledger** to unlock it.
-While disconnected, you can review that snapshot and queue income or expense entries using
-existing base-currency accounts and categories. Reconnect and sign in to the same account to sync.
-The server validates every entry and uses an idempotency key so retrying does not duplicate it.
-Unconfirmed or rejected entries remain encrypted on the device and show a reason; transfers,
-receipts, non-base-currency entries, and current reports are not available offline. Ledgerly cannot
-recover the device passphrase. Keep the APK updated from a new successful workflow artifact.
+After you sign in, Ledgerly caches the latest server snapshot encrypted with a device-only Android
+Keystore key. Income and expense entries can be queued offline for existing base-currency accounts
+and categories. They remain encrypted on the device until a network-connected background sync
+posts them to the server. The server validates each entry and uses its idempotency key to prevent
+duplicates. Rejected entries remain on the device with an error and can be retried or discarded.
+Offline work requires a prior successful sign-in and downloaded snapshot.
 
-The existing installable PWA remains available. It shares the encrypted offline ledger, but the
-APK is a hosted-web Android wrapper, not a fully native interface. It requests no unrelated device
-permissions.
+The native client is an initial mobile feature set, not full web-app parity. Account creation,
+transfers, budgets, bills, analytics, receipts, and other advanced tools remain available in the
+web app and are not currently implemented as native screens. It requests internet access only; no
+notification, contacts, location, camera, or storage permissions are requested.
 
 ---
 

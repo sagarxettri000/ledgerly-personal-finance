@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-apk:
@@ -15,30 +15,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: "17"
+          cache: gradle
 
       - uses: android-actions/setup-android@v4
 
       - name: Install Android SDK packages
         run: sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Install Node dependencies
-        run: npm ci
-
-      - name: Sync the Android project
-        run: npx cap sync android
-
-      - name: Build debug APK
+      - name: Run unit tests and build debug APK
         working-directory: android
-        run: bash ./gradlew assembleDebug
+        run: bash ./gradlew testDebugUnitTest assembleDebug
 
       - uses: actions/upload-artifact@v4
         with:
@@ -46,3 +36,24 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish the tested APK to the website download
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        working-directory: android
+        run: |
+          git fetch origin main
+          if [ "$(git rev-parse origin/main)" != "$GITHUB_SHA" ]; then
+            echo "A newer main commit exists; the stale APK will not be published."
+            exit 0
+          fi
+          cp app/build/outputs/apk/debug/app-debug.apk ../public/downloads/ledgerly-android.apk
+          cd ..
+          if git diff --quiet -- public/downloads/ledgerly-android.apk; then
+            echo "The website APK already matches this build."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/downloads/ledgerly-android.apk
+          git commit -m "Publish tested native Android APK [skip ci]"
+          git push origin HEAD:main

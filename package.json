@@ -19,8 +19,6 @@
     "db:reset": "tsx scripts/reset-db.ts"
   },
   "dependencies": {
-    "@capacitor/android": "^8.6.0",
-    "@capacitor/core": "^8.6.0",
     "@electric-sql/pglite": "^0.5.15",
     "clsx": "^2.1.1",
     "drizzle-orm": "^0.45.0",
@@ -35,7 +33,6 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.0",
-    "@capacitor/cli": "^8.6.0",
     "@playwright/test": "^1.64.1",
     "@tailwindcss/postcss": "^4.1.0",
     "@testing-library/dom": "^10.4.0",
