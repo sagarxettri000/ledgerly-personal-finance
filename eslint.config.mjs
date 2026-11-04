@@ -14,6 +14,8 @@ const config = [
       ".vercel/**",
       "node_modules/**",
       "data/**",
+      "test-results/**",
+      "playwright-report/**",
       "drizzle/**",
       "coverage/**",
       "public/sw.js",

@@ -2,7 +2,6 @@
 
 import { useState, useTransition } from "react";
 import { useEffect } from "react";
-import { useRouter } from "next/navigation";
 import { Alert, Badge, Button, Field, Input, Label, Select, Textarea } from "@/components/ui";
 import { useActionState } from "react";
 import { commitImportAction, previewImportAction, type ImportPreviewResult } from "@/server/actions/settings";
@@ -22,11 +21,10 @@ export function ImportFlow({
   const [preview, setPreview] = useState<ImportPreviewResult | null>(null);
   const [pending, startTransition] = useTransition();
   const [state, formAction] = useActionState(commitImportAction, idleState);
-  const router = useRouter();
 
   useEffect(() => {
-    if (state.status === "success") router.refresh();
-  }, [state, router]);
+    if (state.status === "success") window.location.reload();
+  }, [state]);
 
   function handlePreview(formData: FormData) {
     startTransition(async () => {

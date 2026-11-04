@@ -1,6 +1,7 @@
 import { defineConfig } from "@playwright/test";
 
 const PORT = 3100;
+const DATABASE_PATH = `./data/e2e-pglite-${process.pid}`;
 
 /**
  * Browser tests run against a real Next.js server and a dedicated PGlite database.
@@ -27,7 +28,7 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 300_000,
     env: {
-      DATABASE_PATH: "./data/e2e-pglite",
+      DATABASE_PATH,
       UPLOAD_DIR: "./data/e2e-uploads",
       DEV_SHOW_AUTH_LINKS: "0",
     },

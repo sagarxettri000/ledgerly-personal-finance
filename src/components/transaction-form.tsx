@@ -1,7 +1,6 @@
 "use client";
 
 import { useActionState, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 import { Alert } from "@/components/ui";
 import { Field, Input, Select } from "@/components/ui";
 import { SubmitButton } from "@/components/form";
@@ -50,7 +49,6 @@ export function TransactionForm({
   lockType?: boolean;
 }) {
   const [state, formAction] = useActionState(action, idleState);
-  const router = useRouter();
   const [type, setType] = useState<TxnType>(defaultType);
   const [accountId, setAccountId] = useState(accounts[0]?.id ?? "");
   const [counterAccountId, setCounterAccountId] = useState(
@@ -66,9 +64,9 @@ export function TransactionForm({
     if (state.status === "success") {
       const dialog = document.querySelector("dialog[open]");
       if (dialog instanceof HTMLDialogElement) dialog.close();
-      router.refresh();
+      window.location.reload();
     }
-  }, [state, router]);
+  }, [state]);
 
   if (accounts.length === 0) {
     return (

@@ -62,6 +62,8 @@ export function FormShell({
     if (closeOnSuccess) {
       const dialog = document.querySelector("dialog[open]");
       if (dialog instanceof HTMLDialogElement) dialog.close();
+      window.location.reload();
+      return;
     }
     router.refresh();
   }, [state, closeOnSuccess, router]);

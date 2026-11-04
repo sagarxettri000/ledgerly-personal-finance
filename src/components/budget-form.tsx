@@ -1,7 +1,6 @@
 "use client";
 
 import { useActionState, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 import { Alert, Field, Input, Label, Select } from "@/components/ui";
 import { SubmitButton } from "@/components/form";
 import type { ServerAction } from "@/components/form";
@@ -19,13 +18,12 @@ export function BudgetForm({
   today: string;
 }) {
   const [state, formAction] = useActionState(action, idleState);
-  const router = useRouter();
   const [period, setPeriod] = useState("monthly");
   const [selected, setSelected] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
-    if (state.status === "success") router.refresh();
-  }, [state, router]);
+    if (state.status === "success") window.location.reload();
+  }, [state]);
 
   return (
     <form action={formAction} className="space-y-4">

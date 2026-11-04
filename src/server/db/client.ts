@@ -111,8 +111,21 @@ export async function queryRows<T extends Record<string, unknown>>(
   db: AppDatabase,
   query: Parameters<AppDatabase["execute"]>[0],
 ): Promise<T[]> {
-  const result = (await db.execute(query)) as unknown as { rows: T[] };
-  return result.rows.map((row) => {
+  const result: unknown = await db.execute(query);
+  const rows = Array.isArray(result)
+    ? result
+    : typeof result === "object" &&
+        result !== null &&
+        "rows" in result &&
+        Array.isArray(result.rows)
+      ? result.rows
+      : null;
+  if (!rows) throw new TypeError("Database query returned an unsupported result format");
+
+  return rows.map((row) => {
+    if (typeof row !== "object" || row === null || Array.isArray(row)) {
+      throw new TypeError("Database query returned a non-object row");
+    }
     const normalized: Record<string, unknown> = { ...row };
     for (const [column, value] of Object.entries(normalized)) {
       const integerColumn =
