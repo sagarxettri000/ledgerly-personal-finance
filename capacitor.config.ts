@@ -5,7 +5,7 @@ const config: CapacitorConfig = {
   appName: "Ledgerly",
   webDir: "android-shell",
   server: {
-    url: process.env.CAPACITOR_SERVER_URL ?? "https://ledgerly-personal-finance.vercel.app",
+    url: process.env.CAPACITOR_SERVER_URL ?? "https://ledgerly-personal-finance-six.vercel.app",
     cleartext: false,
     errorPath: "index.html",
   },
