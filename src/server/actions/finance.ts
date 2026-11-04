@@ -18,6 +18,7 @@ import {
   voidTransaction,
 } from "@/server/services/transactions";
 import { saveAttachment, deleteAttachment } from "@/server/services/attachments";
+import { deleteUserAccount } from "@/server/services/account-deletion";
 import { errorState, successState, type ActionState } from "./types";
 
 function readString(formData: FormData, key: string): string {
@@ -84,6 +85,28 @@ export async function archiveAccountAction(
     return successState(archived ? "Account archived." : "Account restored.");
   } catch (error) {
     return errorState(error instanceof Error ? error.message : "Could not archive the account.");
+  }
+}
+
+export async function deleteAccountFinanceAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  try {
+    const user = await requireActionUser();
+    const result = await deleteUserAccount(await getDb(), {
+      userId: user.userId,
+      accountId: readString(formData, "accountId"),
+      accountName: readString(formData, "accountName"),
+      confirmation: readString(formData, "confirmation"),
+    });
+    return successState(
+      result.receiptCleanupFailed
+        ? "The account was deleted, but some receipt files could not be removed. Contact support."
+        : "Account and its transaction history were permanently deleted.",
+    );
+  } catch (error) {
+    return errorState(error instanceof Error ? error.message : "Could not delete the account.");
   }
 }
 

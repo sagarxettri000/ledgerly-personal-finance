@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Archive, ArrowLeftRight, Landmark, Plus, RotateCcw } from "lucide-react";
+import { Archive, ArrowLeftRight, Landmark, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { requireUser } from "@/server/auth/guards";
 import { getDb } from "@/server/db/client";
 import { listAccountTypes, listAccounts } from "@/server/services/accounts";
@@ -25,6 +25,7 @@ import {
   archiveAccountAction,
   createAccountAction,
   createTransactionAction,
+  deleteAccountFinanceAction,
   updateAccountAction,
 } from "@/server/actions/finance";
 import { CURRENCY_CODES } from "@/lib/money";
@@ -235,6 +236,51 @@ export default async function AccountsPage() {
                         </FormShell>
                       </Modal>
                     )}
+                    <Modal
+                      title={`Delete ${account.name}?`}
+                      trigger={
+                        <span className="inline-flex items-center gap-1 rounded-full border border-danger/30 px-3 py-1.5 text-[11.5px] font-semibold text-danger hover:bg-danger/5">
+                          <Trash2 size={12} aria-hidden="true" />
+                          Delete
+                        </span>
+                      }
+                    >
+                      <p className="text-[13px] leading-relaxed text-muted">
+                        This permanently removes this account, its current balance, and every
+                        transaction and receipt linked to it. Transfers involving this account
+                        are removed from both sides. This cannot be undone, even if the account
+                        has money or is your only account.
+                      </p>
+                      <FormShell action={deleteAccountFinanceAction} submitLabel="Delete account permanently">
+                        <input type="hidden" name="accountId" value={account.id} />
+                        <Field label='Type "DELETE" to continue' htmlFor={`delete-ack-${account.id}`}>
+                          <Input
+                            id={`delete-ack-${account.id}`}
+                            name="confirmation"
+                            required
+                            pattern="DELETE"
+                            autoComplete="off"
+                          />
+                        </Field>
+                        <details open className="rounded-xl border border-danger/20 bg-danger/5 p-3">
+                          <summary className="cursor-pointer text-[12px] font-bold text-danger">
+                            Final confirmation
+                          </summary>
+                          <p className="mt-2 text-[12px] text-muted">
+                            To confirm permanent deletion, enter the account name exactly:
+                            <span className="ml-1 font-bold text-ink">{account.name}</span>
+                          </p>
+                          <Field label="Account name" htmlFor={`delete-name-${account.id}`}>
+                            <Input
+                              id={`delete-name-${account.id}`}
+                              name="accountName"
+                              required
+                              autoComplete="off"
+                            />
+                          </Field>
+                        </details>
+                      </FormShell>
+                    </Modal>
                   </div>
                 </Card>
               </li>

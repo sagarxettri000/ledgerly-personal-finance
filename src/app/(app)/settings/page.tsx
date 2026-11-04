@@ -28,6 +28,7 @@ import {
 } from "@/server/actions/auth";
 import {
   saveExchangeRateAction,
+  resetFinancialDataAction,
   updateNotificationPreferencesAction,
 } from "@/server/actions/settings";
 import { Alert } from "@/components/ui";
@@ -311,7 +312,53 @@ export default async function SettingsPage() {
         </Card>
 
         <Card id="data">
-          <SectionHeading title="Data & privacy" subtitle="Export or remove your account." />
+          <SectionHeading title="Data & privacy" subtitle="Export, reset or remove your account." />
+          <div className="mt-4 grid gap-4">
+            <div className="rounded-2xl border border-warning/30 bg-warning-soft/40 p-4">
+              <h3 className="text-[13px] font-bold text-ink">Start fresh</h3>
+              <p className="mt-1 text-[12px] leading-relaxed text-muted">
+                Permanently remove your accounts, transactions, budgets, goals, bills, subscriptions,
+                debts, receipts, custom categories, imports, exports and notifications. Default
+                categories will be restored. Your login, profile and preferences will stay.
+              </p>
+              <details className="mt-3">
+                <summary className="cursor-pointer text-[12px] font-semibold text-warning">
+                  Reset all financial data
+                </summary>
+                <div className="mt-3 rounded-xl border border-warning/30 bg-white p-3">
+                  <p className="text-[12px] leading-relaxed text-muted">
+                    This cannot be undone. Enter your current password and type RESET to confirm.
+                  </p>
+                  <div className="mt-3">
+                    <FormShell
+                      action={resetFinancialDataAction}
+                      submitLabel="Start fresh"
+                      submitVariant="danger"
+                      closeOnSuccess={false}
+                    >
+                      <Field label="Current password" htmlFor="reset-data-password">
+                        <Input
+                          id="reset-data-password"
+                          name="password"
+                          type="password"
+                          autoComplete="current-password"
+                          required
+                        />
+                      </Field>
+                      <Field label='Type "RESET" to confirm' htmlFor="reset-data-confirmation">
+                        <Input
+                          id="reset-data-confirmation"
+                          name="confirmation"
+                          required
+                          pattern="RESET"
+                        />
+                      </Field>
+                    </FormShell>
+                  </div>
+                </div>
+              </details>
+            </div>
+          </div>
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <div className="rounded-2xl border border-line p-4">
               <h3 className="text-[13px] font-bold text-ink">Export your data</h3>
@@ -346,9 +393,9 @@ export default async function SettingsPage() {
             </div>
           </div>
           <p className="mt-4 text-[11px] leading-relaxed text-faint">
-            Data retention: financial records are never silently erased; they are reversed and
-            retained. Receipt files are deleted with their transaction. This build does not claim
-            legal compliance with any specific privacy regime.
+            Resetting financial data is permanent and requires your password. Deactivating your
+            account is separate and retains anonymised financial history. This build does not
+            claim legal compliance with any specific privacy regime.
           </p>
           <p className="mt-3 text-[11.5px] text-muted">
             Accounts: {dashboard.accounts.length} · Base currency: {dashboard.baseCurrency}

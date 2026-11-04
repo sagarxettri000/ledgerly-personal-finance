@@ -70,6 +70,22 @@ test("two-user ledger journey, persistence, isolation and accessibility", async 
   await expect(page.getByText("E2E Cash").first()).toBeVisible();
   await expect(page.getByText("Rs 10,000.00").first()).toBeVisible();
 
+  // --- A funded account can be deleted after two explicit confirmations ---
+  await page.getByRole("button", { name: "Add account" }).click();
+  const disposableDialog = page.getByRole("dialog", { name: "Add an account" });
+  await disposableDialog.getByLabel("Account name").fill("E2E Disposable");
+  await disposableDialog.getByLabel("Opening balance (optional)").fill("25.00");
+  await disposableDialog.getByRole("button", { name: "Create account" }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  const disposableAccount = page.locator("li").filter({ hasText: "E2E Disposable" });
+  await disposableAccount.getByRole("button", { name: "Delete" }).click();
+  const deleteDialog = page.getByRole("dialog", { name: "Delete E2E Disposable?" });
+  await deleteDialog.getByLabel('Type "DELETE" to continue').fill("DELETE");
+  await deleteDialog.getByLabel("Account name").fill("E2E Disposable");
+  await deleteDialog.getByRole("button", { name: "Delete account permanently" }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(page.getByText("E2E Disposable")).toHaveCount(0);
+
   // --- Expense posts through the server action ----------------------------
   await page.goto("/dashboard");
   await page.getByRole("button", { name: "Add transaction" }).click();
@@ -287,6 +303,23 @@ test("two-user ledger journey, persistence, isolation and accessibility", async 
     serious,
     serious.map((violation) => `${violation.id}: ${violation.help}`).join("\n"),
   ).toEqual([]);
+
+  // --- Reset removes finance data without signing the user out ------------
+  await page.goto("/settings");
+  await page.getByText("Reset all financial data", { exact: true }).click();
+  await page.locator("#reset-data-password").fill(PASSWORD);
+  await page.locator("#reset-data-confirmation").fill("RESET");
+  await page.getByRole("button", { name: "Start fresh" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Your financial data was reset" }),
+  ).toBeVisible();
+  await page.goto("/accounts");
+  await expect(page.getByRole("heading", { name: "No accounts yet" })).toBeVisible();
+  await page.goto("/transactions");
+  await expect(page.getByText("E2E coffee")).toHaveCount(0);
+  await page.goto("/settings");
+  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+
   expect(pageErrors).toEqual([]);
   expect(failedResponses).toEqual([]);
 

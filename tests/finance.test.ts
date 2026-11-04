@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { createTestContext, type TestContext } from "./helpers";
-import { categories, transactions } from "@/server/db/schema";
+import {
+  accounts,
+  auditLogs,
+  categories,
+  profiles,
+  transactions,
+  userPreferences,
+  users,
+} from "@/server/db/schema";
 import { createAccount, listAccounts } from "@/server/services/accounts";
 import {
   createTransaction,
@@ -22,6 +30,8 @@ import { findLedgerProblems } from "@/server/services/ledger";
 import { commitImport, csvCell, exportTransactionsCsv, previewImport, toCsv } from "@/server/services/csv";
 import { upsertRate } from "@/server/services/fx";
 import { todayIn } from "@/lib/dates";
+import { resetUserFinanceData } from "@/server/services/reset";
+import { deleteUserAccount } from "@/server/services/account-deletion";
 
 let ctx: TestContext;
 
@@ -82,6 +92,126 @@ describe("multi-currency opening balances", () => {
     expect(await balanceOf(usd)).toBe(100_000);
     expect(netWorth.assetsMinor).toBe(13_950_000);
     expect(netWorth.missingRates).toEqual([]);
+  });
+});
+
+describe("account deletion", () => {
+  it("deletes a sole account with money only after both confirmations", async () => {
+    const accountId = await createAccount(ctx.db, {
+      userId: ctx.userId,
+      name: "Only account",
+      typeCode: "cash",
+      currency: "NPR",
+      openingBalanceMinor: 25_000,
+    });
+    await createTransaction(ctx.db, {
+      userId: ctx.userId,
+      type: "expense",
+      occurredOn: "2026-07-10",
+      description: "Account-linked expense",
+      accountId,
+      categoryId: ctx.foodCategoryId,
+      amountMinor: 500,
+    });
+
+    await expect(
+      deleteUserAccount(ctx.db, {
+        userId: ctx.userId,
+        accountId,
+        confirmation: "DELETE",
+        accountName: "Not the account",
+      }),
+    ).rejects.toThrow("The account name does not match");
+    expect(await listAccounts(ctx.db, ctx.userId)).toHaveLength(1);
+
+    await deleteUserAccount(ctx.db, {
+      userId: ctx.userId,
+      accountId,
+      confirmation: "DELETE",
+      accountName: "Only account",
+    });
+
+    expect(await listAccounts(ctx.db, ctx.userId)).toHaveLength(0);
+    expect(
+      await ctx.db.select().from(transactions).where(eq(transactions.userId, ctx.userId)),
+    ).toHaveLength(0);
+    const [audit] = await ctx.db
+      .select()
+      .from(auditLogs)
+      .where(and(eq(auditLogs.userId, ctx.userId), eq(auditLogs.action, "account.deleted")));
+    expect(audit?.entityId).toBe(accountId);
+  });
+});
+
+describe("financial data reset", () => {
+  it("clears only the selected user's finances and keeps their identity and preferences", async () => {
+    const accountId = await createAccount(ctx.db, {
+      userId: ctx.userId,
+      name: "Personal cash",
+      typeCode: "cash",
+      currency: "NPR",
+      openingBalanceMinor: 50_000,
+    });
+    await createTransaction(ctx.db, {
+      userId: ctx.userId,
+      type: "expense",
+      occurredOn: "2026-07-10",
+      description: "Lunch",
+      accountId,
+      categoryId: ctx.foodCategoryId,
+      amountMinor: 1_000,
+    });
+    await createBudget(ctx.db, {
+      userId: ctx.userId,
+      name: "Personal budget",
+      period: "monthly",
+      anchorDate: "2026-07-10",
+      allocations: [{ categoryId: ctx.foodCategoryId, allocatedMinor: 5_000 }],
+    });
+    await createAccount(ctx.db, {
+      userId: ctx.otherUserId,
+      name: "Other user's cash",
+      typeCode: "cash",
+      currency: "NPR",
+      openingBalanceMinor: 10_000,
+    });
+
+    const [beforeUser] = await ctx.db.select().from(users).where(eq(users.id, ctx.userId));
+    const [beforeProfile] = await ctx.db.select().from(profiles).where(eq(profiles.userId, ctx.userId));
+    const [beforePreferences] = await ctx.db
+      .select()
+      .from(userPreferences)
+      .where(eq(userPreferences.userId, ctx.userId));
+
+    const result = await resetUserFinanceData(ctx.db, ctx.userId);
+
+    expect(result.receiptCleanupFailed).toBe(false);
+    expect(await listAccounts(ctx.db, ctx.userId)).toHaveLength(0);
+    expect(await listAccounts(ctx.db, ctx.otherUserId)).toHaveLength(1);
+    expect(await listBudgets(ctx.db, ctx.userId, "2026-07-20")).toHaveLength(0);
+    expect(
+      await ctx.db.select().from(transactions).where(eq(transactions.userId, ctx.userId)),
+    ).toHaveLength(0);
+    expect(
+      await ctx.db.select().from(accounts).where(eq(accounts.userId, ctx.userId)),
+    ).toHaveLength(0);
+    expect(
+      await ctx.db.select().from(categories).where(eq(categories.userId, ctx.userId)),
+    ).toHaveLength(15);
+    const [afterUser] = await ctx.db.select().from(users).where(eq(users.id, ctx.userId));
+    const [afterProfile] = await ctx.db.select().from(profiles).where(eq(profiles.userId, ctx.userId));
+    const [afterPreferences] = await ctx.db
+      .select()
+      .from(userPreferences)
+      .where(eq(userPreferences.userId, ctx.userId));
+    expect(afterUser).toEqual(beforeUser);
+    expect(afterProfile).toEqual(beforeProfile);
+    expect(afterPreferences).toEqual(beforePreferences);
+    const resetEvents = await ctx.db
+      .select()
+      .from(auditLogs)
+      .where(and(eq(auditLogs.userId, ctx.userId), eq(auditLogs.action, "user.finances_reset")));
+    expect(resetEvents).toHaveLength(1);
   });
 });
 

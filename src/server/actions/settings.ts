@@ -4,6 +4,9 @@ import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { getDb, queryRows } from "@/server/db/client";
 import { requireActionUser } from "@/server/auth/guards";
+import { verifyPassword } from "@/server/auth/password";
+import { users } from "@/server/db/schema";
+import { eq } from "drizzle-orm";
 import { isIsoDate } from "@/lib/dates";
 import { parseRateToMicro } from "@/lib/money";
 import { upsertRate } from "@/server/services/fx";
@@ -13,6 +16,7 @@ import {
   updateNotificationPreferences,
 } from "@/server/services/notifications";
 import { commitImport, previewImport, type ImportPreview } from "@/server/services/csv";
+import { resetUserFinanceData } from "@/server/services/reset";
 import { errorState, successState, type ActionState } from "./types";
 
 function str(formData: FormData, key: string): string {
@@ -59,6 +63,38 @@ export async function updateNotificationPreferencesAction(
     return successState("Notification preferences saved.");
   } catch (error) {
     return errorState(error instanceof Error ? error.message : "Could not save preferences.");
+  }
+}
+
+export async function resetFinancialDataAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  try {
+    const user = await requireActionUser();
+    if (str(formData, "confirmation") !== "RESET") {
+      return errorState('Type "RESET" exactly to confirm.');
+    }
+
+    const db = await getDb();
+    const [account] = await db
+      .select({ passwordHash: users.passwordHash })
+      .from(users)
+      .where(eq(users.id, user.userId))
+      .limit(1);
+    const password = String(formData.get("password") ?? "");
+    if (!account || !(await verifyPassword(password, account.passwordHash))) {
+      return errorState("Your password is incorrect.");
+    }
+
+    const result = await resetUserFinanceData(db, user.userId);
+    return successState(
+      result.receiptCleanupFailed
+        ? "Your financial data was reset, but some receipt files could not be removed. Contact support."
+        : "Your financial data was reset. Your login and profile are unchanged.",
+    );
+  } catch (error) {
+    return errorState(error instanceof Error ? error.message : "Could not reset financial data.");
   }
 }
 
