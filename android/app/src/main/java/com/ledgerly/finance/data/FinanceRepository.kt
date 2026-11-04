@@ -1,5 +1,6 @@
 package com.ledgerly.finance.data
 
+import com.ledgerly.finance.BuildConfig
 import android.content.Context
 import androidx.room.withTransaction
 import kotlinx.serialization.decodeFromString
