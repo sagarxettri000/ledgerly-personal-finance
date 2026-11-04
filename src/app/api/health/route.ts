@@ -23,7 +23,18 @@ export async function GET(): Promise<Response> {
         headers: { "Cache-Control": "no-store" },
       },
     );
-  } catch {
+  } catch (error) {
+    const code =
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      typeof error.code === "string"
+        ? error.code
+        : "UNKNOWN";
+    console.error("Database health check failed", {
+      name: error instanceof Error ? error.name : "UnknownError",
+      code,
+    });
     return Response.json(
       { status: "error", database: "unreachable", timestamp: new Date().toISOString() },
       { status: 503, headers: { "Cache-Control": "no-store" } },
